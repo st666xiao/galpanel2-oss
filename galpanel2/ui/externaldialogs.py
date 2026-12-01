@@ -269,17 +269,14 @@ class FindDialog(MetaDialog):
         context.addWidget(self.back_link)
 
         self.prev_link = self._link_label('findPrevLink', 11.5)
-        self.prev_link.setText('<a href="prev" style="text-decoration:none;">◀ 上一部</a>')
         self.prev_link.linkActivated.connect(lambda: self.nav_prev())
         context.addWidget(self.prev_link)
 
         self.next_link = self._link_label('findNextLink', 11.5)
-        self.next_link.setText('<a href="next" style="text-decoration:none;">下一部 ▶</a>')
         self.next_link.linkActivated.connect(lambda: self.nav_next())
         context.addWidget(self.next_link)
 
         self.next_unbound_link = self._link_label('findNextUnboundLink', 11.5)
-        self.next_unbound_link.setText('<a href="next_unbound" style="text-decoration:none;">⏭ 下一个未绑定</a>')
         self.next_unbound_link.linkActivated.connect(lambda: self.nav_next_unbound())
         context.addWidget(self.next_unbound_link)
 
@@ -405,6 +402,9 @@ class FindDialog(MetaDialog):
         ):
             widget.setStyleSheet(f"color:{colors[role]};background:transparent")
         self.back_link.setText(f'<a href="back" style="color:{colors["beni"]}">回到搜索结果</a>')
+        for label, href, text in ((self.prev_link, 'prev', '◀ 上一部'), (self.next_link, 'next', '下一部 ▶'),
+                                  (self.next_unbound_link, 'next_unbound', '⏭ 下一个未绑定')):
+            label.setText(f'<a href="{href}" style="color:{colors["beni"]};text-decoration:none">{text}</a>')
         self._style_query(R.parse_ref(self.query.text()))
         self._update_side(self._taken_title)
         self._update_bound()

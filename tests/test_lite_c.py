@@ -151,3 +151,20 @@ def test_open_find_updates_theme_without_resetting_preview(window, app, m2_libra
     assert window.theme.roles['sub'] in dialog.will.styleSheet()
     assert dialog.current_plan is plan and dialog.title_choice.currentData() == title
     assert dialog.bind_button.isEnabled() and not dialog._ref_timer.isActive()
+
+
+def test_find_nav_links_use_theme_color(window, app, m2_library):
+    from galpanel2.ui.theme import THEMES
+    dialog = open_find(window, app, m2_library)
+    original = window.theme
+    try:
+        for theme in THEMES.values():
+            window.theme = theme
+            dialog.apply_theme()
+            for label in (dialog.prev_link, dialog.next_link, dialog.next_unbound_link):
+                assert f'color:{theme.roles["beni"]}' in label.text()
+                image = label.grab().toImage()
+                pixels = [image.pixelColor(x, y) for x in range(image.width()) for y in range(image.height())]
+                assert not any(c.alpha() > 200 and c.blue() > 180 and c.red() < 60 for c in pixels)
+    finally:
+        window.theme = original

@@ -351,3 +351,13 @@ def test_remaining_tools_and_resources_roundtrip(tmp_path):
         assert "contents" in rr["result"]
         assert json.loads(rr["result"]["contents"][0]["text"])
 
+
+def test_live_help_on_non_utf8_console():
+    import os
+    import subprocess
+    import sys
+    env = dict(os.environ, PYTHONUTF8="0", PYTHONIOENCODING="cp1252")
+    code = "import sys; from galpanel2.mcp_live.__main__ import main; main(['--help'])"
+    proc = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    assert "蔵書帖" in proc.stdout.decode("utf-8")

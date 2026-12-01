@@ -39,6 +39,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Frozen exes ignore PYTHONUTF8; non-UTF-8 consoles would crash on --help and error text.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     ap = build_parser()
     args = ap.parse_args(argv)
     if not args.library:
