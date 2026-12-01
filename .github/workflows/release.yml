@@ -44,6 +44,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'agent smoke test failed' }
           & ./dist/GalPanel2/galpanel2-mcp.exe --help
           if ($LASTEXITCODE -ne 0) { throw 'MCP smoke test failed' }
+          & ./dist/GalPanel2/galpanel2-mcp-live.exe --help
+          if ($LASTEXITCODE -ne 0) { throw 'MCP live smoke test failed' }
           $p = Start-Process ./dist/GalPanel2/GalPanel2.exe -ArgumentList '--screen','title','--screenshot',"$env:RUNNER_TEMP/packaged-title.png" -Wait -PassThru
           if ($p.ExitCode -ne 0 -or !(Test-Path "$env:RUNNER_TEMP/packaged-title.png")) { throw 'GUI smoke test failed' }
       - name: Build current-user installer

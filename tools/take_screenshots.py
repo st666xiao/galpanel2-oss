@@ -30,7 +30,7 @@ def capture(demo: Path, output: Path):
         raise ValueError('Expected a generated fictional demo')
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    screens = [('library', 'library', []),
+    screens = [('home', 'home', []), ('library', 'library', []),
                ('detail', 'detail', ['--select', str(manifest['detail'])]),
                ('filter', 'library', ['--popover', 'brand']),
                ('find', 'find', ['--select', str(manifest['find'])]),
@@ -51,7 +51,7 @@ def capture(demo: Path, output: Path):
         for name, screen, extra in screens:
             target = output / f'{name}.png'
             target.unlink(missing_ok=True)  # A stale image must never mask a failed capture.
-            theme = name.removeprefix('library-') if name.startswith('library-') else 'media'
+            theme = name.removeprefix('library-') if name.startswith('library-') else 'sakura'
             command = [sys.executable, str(ROOT / 'tools/capture_demo_screen.py'), '--demo', str(demo),
                        '--screen', screen, '--theme', theme,
                        '--screenshot', str(target)]

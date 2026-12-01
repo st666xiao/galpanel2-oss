@@ -15,7 +15,7 @@ def html(name):
 
 
 def test_urls():
-    assert T.search_url('年上彼女') == 'https://2dfan.com/subjects/search?keyword=%E5%B9%B4%E4%B8%8A%E5%BD%BC%E5%A5%B3'
+    assert T.search_url('星空手帖') == 'https://2dfan.com/subjects/search?keyword=%E6%98%9F%E7%A9%BA%E6%89%8B%E5%B8%96'
     assert T.subject_saves_url(1).endswith('/subjects/1/downloads/cg_save')
     assert T.download_url(2).endswith('/downloads/2')
 
@@ -23,21 +23,21 @@ def test_urls():
 def test_search_cards():
     subjects = T.parse_search(html('2dfan_search.html'))
     assert [s.id for s in subjects] == [18977, 23484, 7955]
-    assert subjects[0] == T.Subject(18977, '年上彼女', 'あざらしそふと', '2024-11-29', (30930,))
+    assert subjects[0] == T.Subject(18977, '星空手帖', 'ほしぞらソフト', '2024-11-29', (30930,))
     assert subjects[1].save_ids == (44102,) and subjects[2].brand is None
 
 
 def test_downloads_only_saves():
     items = T.parse_downloads(html('2dfan_subject_downloads.html'))
-    assert items == [T.DownloadItem(30930, '年上彼女全CG存档', '存档', '18.6 KB', '来自誠也の部屋')]
+    assert items == [T.DownloadItem(30930, '星空手帖全CG存档', '存档', '18.6 KB', '来自サンプル書庫')]
     assert len(T.parse_downloads(html('2dfan_subject_downloads.html'), False)) == 3
 
 
 def test_download_detail():
     detail = T.parse_download(html('2dfan_download_30930.html'))
-    assert detail.title == '年上彼女全CG存档' and detail.kind == '存档'
+    assert detail.title == '星空手帖全CG存档' and detail.kind == '存档'
     assert detail.direct_url.startswith('https://d1.acgxp.com/uploads/30930%2F')
-    assert '&amp;' not in detail.direct_url and '来自誠也の部屋' in detail.description
+    assert '&amp;' not in detail.direct_url and '来自サンプル書庫' in detail.description
 
 
 def test_description_location():
@@ -52,12 +52,12 @@ def test_challenge():
 
 def test_pick_subject_exact_and_nfkc():
     subjects = T.parse_search(html('2dfan_search.html'))
-    assert T.pick_subject(subjects, ['年上彼女']).id == 18977
-    assert T.pick_subject(subjects, ['年上彼女2']).id == 23484
-    assert T.pick_subject(subjects, ['年上彼女のあまやか 同棲']).id == 7955
-    assert T.pick_subject(subjects[1:], ['年上彼女']) is None
+    assert T.pick_subject(subjects, ['星空手帖']).id == 18977
+    assert T.pick_subject(subjects, ['星空手帖2']).id == 23484
+    assert T.pick_subject(subjects, ['星空手帖のあまやか 同棲']).id == 7955
+    assert T.pick_subject(subjects[1:], ['星空手帖']) is None
     assert T.pick_subject(subjects, ['年上']) is None
-    assert T.pick_subject(subjects, ['「年上彼女！」']).id == 18977
+    assert T.pick_subject(subjects, ['「星空手帖！」']).id == 18977
 
 
 def test_changed_html_returns_empty():

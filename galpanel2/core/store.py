@@ -213,6 +213,8 @@ def _initialize(path):
         u = str(uuid.uuid4())
         c.executemany("INSERT INTO library_info VALUES(?,?)",
                       [("library_uuid", u), ("created_at", utc_now()), ("app_version", __version__)])
+        from .play import _ensure_running_index_conn
+        _ensure_running_index_conn(c)
         c.execute("COMMIT")
         return u
     finally:
@@ -262,7 +264,7 @@ def _library_path(path):
     return path
 
 
-def open_library(path: str, readonly: bool = False, *, recover: bool = True) -> Library:
+def open_library(path: str, readonly: bool = False, *, recover: bool = True, wait: float = 0.0) -> Library:
     path = _library_path(path)
     u, version = _inspect(path)
     if version < SCHEMA_VERSION and not readonly:
@@ -270,7 +272,19 @@ def open_library(path: str, readonly: bool = False, *, recover: bool = True) -> 
         raise NeedsUpgrade(f"Library needs version {SCHEMA_VERSION} upgrade", version=version)
     if readonly:
         return Library(path, u, True, schema_version=version)
-    lock = _WriterLock(path)
+    wait_sec = max(0.0, float(wait or 0.0))
+    deadline = time.monotonic() + wait_sec
+    while True:
+        try:
+            lock = _WriterLock(path)
+            break
+        except LibraryLocked:
+            if wait_sec <= 0.0:
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                raise
+            time.sleep(min(0.1, remaining))
     lib = None
     try:
         c = _connect(path)
@@ -283,9 +297,10 @@ def open_library(path: str, readonly: bool = False, *, recover: bool = True) -> 
         finally:
             c.close()
         lib = Library(path, u, False, lock, version)
-        from .play import recover_sessions
+        from .play import ensure_running_index, recover_sessions
         if recover:
             recover_sessions(lib)
+            ensure_running_index(lib)
         return lib
     except BaseException:
         if lib is not None:
@@ -353,6 +368,8 @@ def upgrade_library(path: str) -> UpgradeResult:
             if pause:
                 Path(pause).touch()
                 time.sleep(120)
+            from .play import _ensure_running_index_conn
+            _ensure_running_index_conn(c)
             c.execute("COMMIT")
         except BaseException:
             if c.in_transaction:

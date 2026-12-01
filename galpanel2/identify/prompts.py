@@ -25,7 +25,7 @@ def _copy_hints(hints: dict) -> dict:
 
 
 def _shrink(cur: dict) -> None:
-    """按任务书顺序删减：先 readmes，再 files_top；之后才做兜底压缩。"""
+    """按任务书顺序删减：readmes -> files_top -> potatovn -> numbers -> 兜底 -> meta。"""
     if cur.get("readmes"):
         cur["readmes"] = []
         return
@@ -34,6 +34,9 @@ def _shrink(cur: dict) -> None:
         return
     if cur.get("potatovn"):
         cur["potatovn"] = None
+        return
+    if cur.get("numbers"):
+        cur["numbers"] = []
         return
     # 兜底：截短长字符串字段，避免异常大的线索撑爆提示词
     for key in ("name", "path", "work_title"):
@@ -47,10 +50,18 @@ def _shrink(cur: dict) -> None:
     if isinstance(cur.get("codes"), list) and len(cur["codes"]) > 40:
         cur["codes"] = cur["codes"][:40]
         return
-    # 最后只剩核心字段，正常线索不会走到这里
+    # 保留核心字段（含 meta 与 same_numbers）；若仍超长再删 meta
+    core = ("key", "name", "path", "parents", "date", "codes", "meta", "same_numbers")
+    removed = False
     for key in list(cur):
-        if key not in ("key", "name", "path", "parents", "date", "codes"):
+        if key not in core:
             cur.pop(key, None)
+            removed = True
+    if removed:
+        return
+    if cur.get("meta"):
+        cur.pop("meta", None)
+        return
 
 
 def _fit_hints(hints: dict, build, limit: int = _EXTRACT_LIMIT) -> tuple[str, dict]:
@@ -79,9 +90,11 @@ _EXTRACT_BODY = """你是 galgame 资料识别助手。下面是从游戏文件�
 
 说明：
 - is_gal：这是不是 galgame / 视觉小说；不是就填 false。
-- codes 只填线索里能确认的编号，格式同 dlsite:RJ01234567、vndb:v123、getchu:1265724。
+- codes 只填线索里能确认的编号，格式同 dlsite:RJ01234567、vndb:v123、getchu:1234567。
 - queries 去掉日期、版本号、汉化组、"DL版"等噪声，保留作品名 / 品牌名。
 - 方括号里的 7 位数字通常是 Getchu 编号，不是 DLsite 编号。
+- meta 是从游戏文件本身读出的公司名/产品名/标题（Unity app.info、RPG Maker、NW.js、Ren'Py、exe 版本信息），比文件夹名可信；产品名可能是内部代号（如 DA1）；queries 应包含 meta 里像作品名或品牌名的值。
+- same_numbers 列出库里带相同编号的其他作品，可作为强线索。
 - 线索 JSON：
 {hints}
 """

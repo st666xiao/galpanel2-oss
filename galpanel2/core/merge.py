@@ -8,14 +8,17 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
+import logging
 import os
 from pathlib import Path
 import shutil
 import tempfile
 import uuid
 
-from . import meta, repository, store, tidy
+from . import meta, repository, routes, store, tidy
 from .domain import Cancelled, GalPanelError, path_key, utc_now
+
+_motion_log = logging.getLogger("galpanel2.motion")
 
 # ``library_info``, ``scan_runs``, ``tidy_log``, ``ignored_paths``,
 # ``brand_decisions`` and the legacy/import tables keep the destination's own
@@ -36,6 +39,7 @@ class MergePlan:
     merged_into: tuple[tuple[str, str], ...] = ()
     new_sources: tuple[tuple[str, str], ...] = ()  # (path, label)
     covers_missing: int = 0
+    motion_copied: int = 0
 
     # Friendly aliases for callers that use the wording from the task book.
     @property
@@ -69,6 +73,7 @@ class MergeResult:
     covers_missing: int = 0
     brands_created: int = 0
     tags_created: int = 0
+    motion_copied: int = 0
 
     @property
     def new_works(self) -> int:
@@ -96,6 +101,7 @@ def _source_library(src_path: str):
         raise MergeError(f"找不到要合并的库：{src_path}")
     lib = store.open_library(src_path, readonly=True)
     lib.covers_path = src_path + ".covers"
+    lib.motion_path = src_path + ".motion"
     if lib.schema_version == store.SCHEMA_VERSION:
         try:
             yield lib
@@ -113,6 +119,7 @@ def _source_library(src_path: str):
             raise MergeError(f"源库是第 {version} 版，临时升级失败：{error}") from error
         temp_lib = store.open_library(copy, readonly=True)
         temp_lib.covers_path = src_path + ".covers"
+        temp_lib.motion_path = src_path + ".motion"
         try:
             yield temp_lib
         finally:
@@ -243,6 +250,37 @@ def _source_cover_file(lib, cover) -> str:
     return str(Path(directory) / str(cover["file_name"]))
 
 
+def _source_motion_dir(lib, work_id: int) -> Path:
+    directory = getattr(lib, "motion_path", lib.path + ".motion")
+    return Path(directory) / str(int(work_id))
+
+
+def _has_valid_motion(folder: Path) -> bool:
+    try:
+        return (folder / "loop.mp4").is_file() and (folder / "poster.jpg").is_file()
+    except OSError:
+        return False
+
+
+def _copy_motion(src_dir: Path, dst_root: Path, target_wid: int, created_motions: list[Path]) -> bool:
+    if not _has_valid_motion(src_dir):
+        return False
+    dst_dir = dst_root / str(int(target_wid))
+    if dst_dir.exists():
+        return False
+    tmp_dir = dst_root / f".tmp-{int(target_wid)}-{uuid.uuid4().hex[:8]}"
+    try:
+        dst_root.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src_dir, tmp_dir)
+        os.rename(tmp_dir, dst_dir)
+        created_motions.append(dst_dir)
+        return True
+    except OSError as exc:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        _motion_log.warning("Failed to copy motion folder %s -> %s: %s", src_dir, dst_dir, exc)
+        return False
+
+
 def _plan_from_decisions(dst_lib, src_lib, decisions) -> MergePlan:
     state = _target_state(dst_lib)
     sources = _source_sources(src_lib)
@@ -252,20 +290,33 @@ def _plan_from_decisions(dst_lib, src_lib, decisions) -> MergePlan:
     copies_skipped = sum(c.existing_id is not None for d in decisions for c in d.copies)
     copies_attached = sum(d.target_work_id is not None and c.existing_id is None
                           for d in decisions for c in d.copies)
-    covers_copied = covers_missing = 0
+    covers_copied = covers_missing = motion_copied = 0
+    dst_motion_root = Path(dst_lib.path + ".motion")
+    planned_targets: set[int] = set()
     merged = []
     for d in decisions:
+        src_motion = _source_motion_dir(src_lib, int(d.work["id"]))
         if d.target_work_id is None:
             if d.cover is not None:
                 if os.path.isfile(_source_cover_file(src_lib, d.cover)):
                     covers_copied += 1
                 else:
                     covers_missing += 1
+            if _has_valid_motion(src_motion):
+                motion_copied += 1
         else:
+            target_wid = int(d.target_work_id)
             merged.append((d.work["title"], state.titles.get(d.target_work_id,
                                                              d.work["title"])))
+            if (
+                target_wid not in planned_targets
+                and not (dst_motion_root / str(target_wid)).exists()
+                and _has_valid_motion(src_motion)
+            ):
+                planned_targets.add(target_wid)
+                motion_copied += 1
     return MergePlan(works_created, copies_attached, copies_skipped, len(new_sources),
-                     covers_copied, tuple(merged), new_sources, covers_missing)
+                     covers_copied, tuple(merged), new_sources, covers_missing, motion_copied)
 
 
 def plan_merge(dst_lib, src_path: str) -> MergePlan:
@@ -295,6 +346,30 @@ def _ensure_storage(c):
       home_path TEXT,
       updated_at TEXT NOT NULL
     )""")
+
+
+def _ensure_translation(c):
+    c.execute("""CREATE TABLE IF NOT EXISTS copy_translation(
+      copy_id INTEGER PRIMARY KEY REFERENCES copies(id) ON DELETE CASCADE,
+      mode TEXT NOT NULL CHECK(mode IN ('off','companion','guide')),
+      note TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    )""")
+
+
+def _ensure_archive_info(c):
+    c.execute("""CREATE TABLE IF NOT EXISTS copy_archive_info(
+      copy_id INTEGER PRIMARY KEY REFERENCES copies(id) ON DELETE CASCADE,
+      password TEXT,
+      password_source TEXT NOT NULL DEFAULT 'user' CHECK(password_source IN ('user','guess','none')),
+      note TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    )""")
+
+
+def _ensure_routes(c):
+    c.execute(routes._CREATE_ROUTES_SQL)
+    c.execute(routes._CREATE_PROGRESS_SQL)
 
 
 def _brand_owner(c, key):
@@ -448,6 +523,14 @@ def merge_library(dst_lib, src_path: str, *, cancel=None, progress=None) -> Merg
         if _table_exists_with(src, "copy_storage"):
             for r in _source_rows(src, "SELECT copy_id,state,home_path,updated_at FROM copy_storage"):
                 source_storage[int(r["copy_id"])] = r
+        source_translation = {}
+        if _table_exists_with(src, "copy_translation"):
+            for r in _source_rows(src, "SELECT copy_id,mode,note,updated_at FROM copy_translation"):
+                source_translation[int(r["copy_id"])] = r
+        source_archive_info = {}
+        if _table_exists_with(src, "copy_archive_info"):
+            for r in _source_rows(src, "SELECT copy_id,password,password_source,note,updated_at FROM copy_archive_info"):
+                source_archive_info[int(r["copy_id"])] = r
         source_launch = {int(r["copy_id"]): r for r in _source_rows(
             src, "SELECT copy_id,exe_relpath,args,updated_at FROM launch_options")}
         source_sessions = _source_rows(src, "SELECT work_id,copy_id,kind,state,local_day,"
@@ -461,6 +544,15 @@ def merge_library(dst_lib, src_path: str, *, cancel=None, progress=None) -> Merg
         if _table_exists_with(src, "work_shelf"):
             source_shelves = {int(r["work_id"]): r for r in _source_rows(
                 src, "SELECT work_id,category,status,updated_at FROM work_shelf")}
+        source_routes = {}
+        if _table_exists_with(src, "work_routes"):
+            source_routes = {int(r["work_id"]): r for r in _source_rows(
+                src, "SELECT work_id,schema_version,graph_json,source_kind,source_label,"
+                     "source_url,raw_text,spoiler_mode,updated_at FROM work_routes")}
+        source_route_progress = {}
+        if _table_exists_with(src, "work_route_progress"):
+            for r in _source_rows(src, "SELECT work_id,node_id,checked_at FROM work_route_progress"):
+                source_route_progress.setdefault(int(r["work_id"]), []).append(r)
         source_coll = {}
         for r in _source_rows(src, "SELECT work_id,site,tag_key FROM work_source_tags"):
             source_coll.setdefault(int(r["work_id"]), []).append((r["site"], r["tag_key"]))
@@ -484,6 +576,8 @@ def merge_library(dst_lib, src_path: str, *, cancel=None, progress=None) -> Merg
             source_titles.setdefault(int(r["work_id"]), []).append(r)
 
         created_covers: list[Path] = []
+        created_motions: list[Path] = []
+        dst_motion_root = Path(dst_lib.path + ".motion")
         counters = {"brands": 0, "tags": 0}
         result = None
         try:
@@ -527,7 +621,7 @@ def merge_library(dst_lib, src_path: str, *, cancel=None, progress=None) -> Merg
                 copy_map: dict[int, int] = {}
                 merged_into = []
                 works_created = copies_attached = copies_skipped = 0
-                covers_copied = covers_missing = 0
+                covers_copied = covers_missing = motion_copied = 0
                 snapshot_seen = {(r[0], r[1], r[2]) for r in c.execute(
                     "SELECT site,site_id,fetched_at FROM metadata_snapshots")}
 
@@ -578,6 +672,8 @@ def merge_library(dst_lib, src_path: str, *, cancel=None, progress=None) -> Merg
                                                                            work["title"])))
                         changed = True
                     work_map[source_wid] = target_wid
+                    if _copy_motion(_source_motion_dir(src, source_wid), dst_motion_root, target_wid, created_motions):
+                        motion_copied += 1
 
                     # External links (unique per site and per site_id).
                     for site, site_id, bound_at in d.links_to_add:
@@ -628,6 +724,21 @@ def merge_library(dst_lib, src_path: str, *, cancel=None, progress=None) -> Merg
                                       "VALUES(?,?,?,?)",
                                       (new_copy, storage_row["state"], home,
                                        storage_row["updated_at"]))
+                        trans_row = source_translation.get(int(source_copy["id"]))
+                        if trans_row is not None and trans_row["mode"] in ("off", "companion", "guide"):
+                            _ensure_translation(c)
+                            c.execute("INSERT INTO copy_translation(copy_id,mode,note,updated_at) "
+                                      "VALUES(?,?,?,?)",
+                                      (new_copy, trans_row["mode"], trans_row["note"] or "",
+                                       trans_row["updated_at"]))
+                        arch_row = source_archive_info.get(int(source_copy["id"]))
+                        if arch_row is not None and arch_row["password_source"] in ("user", "guess", "none"):
+                            _ensure_archive_info(c)
+                            pw = None if arch_row["password_source"] == "none" else arch_row["password"]
+                            c.execute("INSERT INTO copy_archive_info(copy_id,password,password_source,note,updated_at) "
+                                      "VALUES(?,?,?,?,?)",
+                                      (new_copy, pw, arch_row["password_source"], arch_row["note"] or "",
+                                       arch_row["updated_at"]))
 
                     # Brands.
                     for brand_id, position in source_work_brands.get(source_wid, ()):
@@ -694,6 +805,29 @@ def merge_library(dst_lib, src_path: str, *, cancel=None, progress=None) -> Merg
                                           (category, status, shelf_row["updated_at"], target_wid))
                                 changed = True
 
+                    # Story routes: copy when the target work has no route yet.
+                    route_row = source_routes.get(source_wid)
+                    if route_row is not None:
+                        _ensure_routes(c)
+                        if c.execute("SELECT 1 FROM work_routes WHERE work_id=?",
+                                     (target_wid,)).fetchone() is None:
+                            c.execute(
+                                "INSERT INTO work_routes(work_id,schema_version,graph_json,"
+                                "source_kind,source_label,source_url,raw_text,spoiler_mode,"
+                                "updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                                (target_wid, route_row["schema_version"], route_row["graph_json"],
+                                 route_row["source_kind"], route_row["source_label"],
+                                 route_row["source_url"], route_row["raw_text"],
+                                 route_row["spoiler_mode"], route_row["updated_at"]),
+                            )
+                            for prog in source_route_progress.get(source_wid, ()):
+                                c.execute(
+                                    "INSERT OR IGNORE INTO work_route_progress("
+                                    "work_id,node_id,checked_at) VALUES(?,?,?)",
+                                    (target_wid, prog["node_id"], prog["checked_at"]),
+                                )
+                            changed = True
+
                     # Snapshots for every source link that is on the target work.
                     for site, site_id, _bound_at in _work_links(src, source_wid):
                         bound = c.execute("SELECT site_id FROM external_links WHERE work_id=? "
@@ -715,8 +849,8 @@ def merge_library(dst_lib, src_path: str, *, cancel=None, progress=None) -> Merg
                     if progress is not None:
                         progress(index, total, work["title"])
 
-                # Play sessions: the unique 'running' index is library-wide.
-                running = c.execute("SELECT 1 FROM play_sessions WHERE state='running'").fetchone()
+                # Play sessions: at most one 'running' session per work_id.
+                running_works = {int(r[0]) for r in c.execute("SELECT work_id FROM play_sessions WHERE state='running'")}
                 for session in source_sessions:
                     wid = work_map.get(int(session["work_id"]))
                     if wid is None:
@@ -725,11 +859,11 @@ def merge_library(dst_lib, src_path: str, *, cancel=None, progress=None) -> Merg
                     reason = session["end_reason"]
                     ended = session["ended_at"]
                     if state_value == "running":
-                        if running is not None:
+                        if wid in running_works:
                             state_value, reason = "recovered", "recovered"
                             ended = ended or session["last_beat_at"]
                         else:
-                            running = (1,)
+                            running_works.add(wid)
                     copy_id = copy_map.get(int(session["copy_id"])) \
                         if session["copy_id"] is not None else None
                     c.execute("INSERT INTO play_sessions(work_id,copy_id,kind,state,local_day,"
@@ -746,13 +880,16 @@ def merge_library(dst_lib, src_path: str, *, cancel=None, progress=None) -> Merg
                 result = MergeResult(
                     works_created, copies_attached, copies_skipped, len(new_sources),
                     covers_copied, backup, str(integrity), tuple(merged_into),
-                    tuple(new_sources), covers_missing, counters["brands"], counters["tags"])
+                    tuple(new_sources), covers_missing, counters["brands"], counters["tags"],
+                    motion_copied)
         except BaseException:
             for path in created_covers:
                 try:
                     Path(path).unlink()
                 except OSError:
                     pass
+            for mdir in created_motions:
+                shutil.rmtree(mdir, ignore_errors=True)
             raise
         return result
 
@@ -788,6 +925,10 @@ def source_tables_note() -> dict[str, str]:
         "work_tag_blocks": "按作品/标签映射补上",
         "work_shelf": "新作品复制；已有作品逐列只补空值",
         "copy_storage": "随新副本复制冷藏/已删除状态与 home_path",
+        "copy_translation": "随新副本复制翻译选项与备注",
+        "copy_archive_info": "随新副本复制压缩包密码与备注",
+        "work_routes": "目标作品尚无路线图时复制分支图",
+        "work_route_progress": "随复制的路线图一同保留打卡进度",
         "scan_runs": "不合并（历史扫描记录）",
         "ignored_paths": "不合并（源库自己的忽略规则）",
         "tidy_log": "不合并（目标库自己的整理日志）",

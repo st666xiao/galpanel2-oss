@@ -55,15 +55,54 @@ def _plain(widget):
 
 def _stop_text(exc):
     if isinstance(exc, SessionActive):
-        return PLAYING
+        text = str(exc)
+        return text if PLAYING in text else PLAYING
     if isinstance(exc, WriteConflict):
         return "有作品刚被改过，已重新载入，请再确认一次"
     return str(exc)
 
 
-def _someone_playing(lib):
+def _someone_playing(lib, work_ids=None):
     with lib.connection() as c:
-        return c.execute("SELECT 1 FROM play_sessions WHERE state='running' LIMIT 1").fetchone() is not None
+        if work_ids is None:
+            return c.execute("SELECT 1 FROM play_sessions WHERE state='running' LIMIT 1").fetchone() is not None
+        ids = [int(wid) for wid in work_ids]
+        if not ids:
+            return False
+        marks = ",".join("?" * len(ids))
+        return c.execute(
+            f"SELECT 1 FROM play_sessions WHERE state='running' AND work_id IN ({marks}) LIMIT 1",
+            ids,
+        ).fetchone() is not None
+
+
+def _playing_titles(lib, work_ids=None) -> list[str]:
+    with lib.connection() as c:
+        if work_ids is None:
+            rows = c.execute(
+                "SELECT DISTINCT w.title FROM play_sessions p JOIN works w ON w.id=p.work_id "
+                "WHERE p.state='running' ORDER BY w.id"
+            ).fetchall()
+        else:
+            ids = [int(wid) for wid in work_ids]
+            if not ids:
+                return []
+            marks = ",".join("?" * len(ids))
+            rows = c.execute(
+                f"SELECT DISTINCT w.title FROM play_sessions p JOIN works w ON w.id=p.work_id "
+                f"WHERE p.state='running' AND p.work_id IN ({marks}) ORDER BY w.id",
+                ids,
+            ).fetchall()
+        return [r[0] for r in rows if r[0]]
+
+
+def _playing_error(lib, work_ids=None) -> str:
+    titles = _playing_titles(lib, work_ids)
+    if not titles:
+        return PLAYING
+    shown = "」、「".join(titles[:3])
+    suffix = " 等" if len(titles) > 3 else ""
+    return f"「{shown}」{suffix}{PLAYING}"
 
 
 def _copies_present(lib, work_ids):
@@ -519,12 +558,12 @@ class TidyPage(QWidget):
         retitle = self._retitle
         self._retitle = False
         if isinstance(error, SessionActive):
-            self._reload_after_error(PLAYING)
+            self._reload_after_error(_stop_text(error))
             return
         if isinstance(error, WriteConflict) and retitle:
             self._reload_after_error("有作品刚被改过，已重新载入，请再确认一次")
             return
-        self.owner.notify(str(error))
+        self.owner.notify(str(error), kind="error")
         self._reload_after_error(str(error))
 
     def _reload_after_error(self, note):
@@ -540,7 +579,7 @@ class TidyPage(QWidget):
             if self.owner.lib and not self.owner.busy:
                 self.owner.reload_library(message=note)
         self.owner.run_job("载入整理", lambda cancel: load_snapshot(lib), done,
-                           lambda error: self.owner.notify(str(error)), cancellable=False)
+                           lambda error: self.owner.notify(str(error), kind="error"), cancellable=False)
 
     def _link(self, text, callback, enabled=True, color=None):
         color = color or self.owner.theme.roles["beni"]
@@ -1114,8 +1153,8 @@ class TidyPage(QWidget):
         lib = self.owner.lib
         wanted = [(row["id"], row["revision"]) for row in rows]
         def task(cancel):
-            if _someone_playing(lib):
-                raise SessionActive(PLAYING)
+            if _someone_playing(lib, [wid for wid, _ in wanted]):
+                raise SessionActive(_playing_error(lib, [wid for wid, _ in wanted]))
             hidden = 0
             note = None
             try:
@@ -1466,8 +1505,8 @@ class TidyPage(QWidget):
         lib = self.owner.lib
         self._retitle = True
         def task(cancel):
-            if _someone_playing(lib):
-                raise SessionActive(PLAYING)
+            if _someone_playing(lib, list(payload)):
+                raise SessionActive(_playing_error(lib, list(payload)))
             count = tidy.retitle(lib, payload)
             return f"改好了 {count} 部", load_snapshot(lib)
         self._run("改书名", task)
@@ -1574,8 +1613,8 @@ class TidyPage(QWidget):
         lib = self.owner.lib
         wid = row["work_id"]
         def task(cancel):
-            if _someone_playing(lib):
-                raise SessionActive(PLAYING)
+            if _someone_playing(lib, [wid]):
+                raise SessionActive(_playing_error(lib, [wid]))
             ok = tidy.use_legacy_summary(lib, wid)
             return ok, load_snapshot(lib)
         def done(payload):
@@ -1645,7 +1684,7 @@ class TidyPage(QWidget):
         lib = self.owner.lib
         def task(cancel):
             if _someone_playing(lib):
-                raise SessionActive(PLAYING)
+                raise SessionActive(_playing_error(lib))
             tidy.remove_ignored(lib, path)
             return "已撤销", load_snapshot(lib)
         self._run("撤销跳过", task)

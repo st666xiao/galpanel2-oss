@@ -37,7 +37,7 @@ class FakeFetcher:
 def fake_downloader(url, directory):
     Path(directory).mkdir(parents=True, exist_ok=True)
     target = Path(directory) / 'save.zip'
-    shutil.copy2(FIX / 'toshiuekanojo_cg_save.zip', target)
+    shutil.copy2(FIX / 'hoshizora_cg_save.zip', target)
     return str(target)
 
 
@@ -68,7 +68,7 @@ def dialog_env(app, tmp_path):
     copy = Copy(1, 'folder', str(game), 'game.exe', 10, 'ok', None, None, 'scan')
     with store.create_library(str(tmp_path / 'saves.galdb')) as lib:
         with lib.transaction() as c:
-            c.execute('INSERT INTO works(id,uuid,title,added_at,updated_at) VALUES(1,?,?,?,?)', (str(uuid.uuid4()), '年上彼女', '2020', '2020'))
+            c.execute('INSERT INTO works(id,uuid,title,added_at,updated_at) VALUES(1,?,?,?,?)', (str(uuid.uuid4()), '星空手帖', '2020', '2020'))
         owner = QWidget()
         owner.lib, owner.theme = lib, NIGHT
         dialogs = []
@@ -137,7 +137,7 @@ def test_cancel_apply_does_not_write(dialog_env, app, monkeypatch):
 
 
 def test_2dfan_flow_to_live_target_uses_worker(dialog_env, app):
-    pages = {twodfan.search_url('年上彼女'): h('2dfan_search.html'),
+    pages = {twodfan.search_url('星空手帖'): h('2dfan_search.html'),
              twodfan.subject_saves_url(18977): h('2dfan_subject_downloads.html'),
              twodfan.download_url(30930): h('2dfan_download_30930.html')}
     fetcher = FakeFetcher(pages)
@@ -157,7 +157,7 @@ def test_2dfan_flow_to_live_target_uses_worker(dialog_env, app):
 
 
 def test_challenge_reveals_browser_area(dialog_env, app):
-    dialog = dialog_env.make({twodfan.search_url('年上彼女'): h('2dfan_cloudflare.html')})
+    dialog = dialog_env.make({twodfan.search_url('星空手帖'): h('2dfan_cloudflare.html')})
     spin(app, lambda: dialog.loaded is not None)
     choose_online(dialog)
     spin(app, lambda: '人机验证' in dialog.status.text())
@@ -186,7 +186,7 @@ def test_search_no_result_message(dialog_env, app):
 
 def test_no_save_message(dialog_env, app):
     search = h('2dfan_search.html').replace('/downloads/30930">存档', '/downloads/30944">其他')
-    dialog = dialog_env.make({twodfan.search_url('年上彼女'): search, twodfan.subject_saves_url(18977): '<html></html>'})
+    dialog = dialog_env.make({twodfan.search_url('星空手帖'): search, twodfan.subject_saves_url(18977): '<html></html>'})
     choose_online(dialog)
     spin(app, lambda: '2DFan 上没有这部的存档' in dialog.status.text())
 
@@ -212,7 +212,7 @@ def test_manual_target_parses_description_and_generic(dialog_env, app):
 
 def test_missing_direct_link_shows_browser_button(dialog_env, app):
     detail = h('2dfan_download_30930.html').replace('download-btn ', 'removed-btn ')
-    dialog = dialog_env.make({twodfan.search_url('年上彼女'): h('2dfan_search.html'),
+    dialog = dialog_env.make({twodfan.search_url('星空手帖'): h('2dfan_search.html'),
                              twodfan.subject_saves_url(18977): h('2dfan_subject_downloads.html'),
                              twodfan.download_url(30930): detail})
     choose_online(dialog)
@@ -228,7 +228,7 @@ def test_closed_dialog_ignores_late_fetch_callback(dialog_env, app):
     dialog = dialog_env.make(fetcher=fetcher)
     choose_online(dialog)
     dialog.close()
-    fetcher.callback(twodfan.search_url('年上彼女'), h('2dfan_search.html'))
+    fetcher.callback(twodfan.search_url('星空手帖'), h('2dfan_search.html'))
     app.processEvents()
     app.sendPostedEvents(None, 0)
     app.processEvents()
@@ -236,12 +236,12 @@ def test_closed_dialog_ignores_late_fetch_callback(dialog_env, app):
 
 
 def test_subject_choice_requires_exact_match(dialog_env, app):
-    search = h('2dfan_search.html').replace('>年上彼女</a>', '>完全不同的标题</a>')
-    dialog = dialog_env.make({twodfan.search_url('年上彼女'): search})
+    search = h('2dfan_search.html').replace('>星空手帖</a>', '>完全不同的标题</a>')
+    dialog = dialog_env.make({twodfan.search_url('星空手帖'): search})
     choose_online(dialog)
     spin(app, lambda: dialog.choice_list.isVisible())
     assert dialog.choice_list.count() == 3
-    assert 'あざらしそふと' in dialog.choice_list.item(0).text()
+    assert 'ほしぞらソフト' in dialog.choice_list.item(0).text()
     assert '2024-11-29' in dialog.choice_list.item(0).text()
 
 
@@ -280,7 +280,7 @@ def test_default_fetcher_polls_challenge_and_continues(dialog_env, app, monkeypa
     from PySide6.QtCore import QUrl
     dialog = dialog_env.make()
     fetcher = SD.WebFetcher(dialog)
-    fetcher.view = SimpleNamespace(url=lambda: QUrl(twodfan.search_url('年上彼女')))
+    fetcher.view = SimpleNamespace(url=lambda: QUrl(twodfan.search_url('星空手帖')))
     calls = []
     fetcher.callback = lambda url, html: calls.append((url, html))
     fetcher._load_ok = False  # A Cloudflare HTTP 403 is still a usable browser page.
@@ -295,7 +295,7 @@ def test_default_fetcher_polls_challenge_and_continues(dialog_env, app, monkeypa
 
 
 def test_failed_download_reports_stage_and_has_no_target(dialog_env, app):
-    pages = {twodfan.search_url('年上彼女'): h('2dfan_search.html'),
+    pages = {twodfan.search_url('星空手帖'): h('2dfan_search.html'),
              twodfan.subject_saves_url(18977): h('2dfan_subject_downloads.html'),
              twodfan.download_url(30930): h('2dfan_download_30930.html')}
     def failed(url, directory):
@@ -309,9 +309,9 @@ def test_failed_download_reports_stage_and_has_no_target(dialog_env, app):
 def test_multiple_downloads_default_first_and_user_choice(dialog_env, app):
     downloads = h('2dfan_subject_downloads.html')
     start = downloads.index('<div class="download-card">', downloads.index('/downloads/30944'))
-    extra = downloads[start:].replace('30930', '30931').replace('年上彼女全CG存档', '另一个存档')
+    extra = downloads[start:].replace('30930', '30931').replace('星空手帖全CG存档', '另一个存档')
     downloads = downloads.replace('</main>', extra + '</main>')
-    dialog = dialog_env.make({twodfan.search_url('年上彼女'): h('2dfan_search.html'),
+    dialog = dialog_env.make({twodfan.search_url('星空手帖'): h('2dfan_search.html'),
                              twodfan.subject_saves_url(18977): downloads})
     choose_online(dialog)
     spin(app, lambda: dialog.choice_list.isVisible())
@@ -344,9 +344,9 @@ def test_load_archive_is_background_and_late_result_ignored(dialog_env, app, mon
 def test_manual_archive_becomes_source_and_leaves_fixed_rows_last(dialog_env, app):
     dialog = dialog_env.make()
     spin(app, lambda: dialog.loaded is not None)
-    dialog._manual_source(str(FIX / 'toshiuekanojo_cg_save.zip'))
+    dialog._manual_source(str(FIX / 'hoshizora_cg_save.zip'))
     spin(app, lambda: dialog.loaded is not None and dialog.loaded.pack.kind == 'archive')
-    assert dialog.source == 'file:' + str(FIX / 'toshiuekanojo_cg_save.zip')
+    assert dialog.source == 'file:' + str(FIX / 'hoshizora_cg_save.zip')
     assert dialog.sources.item(dialog.sources.count() - 2).text() == '从 2DFan 自动获取…'
     assert dialog.sources.item(dialog.sources.count() - 1).text() == '选择文件或文件夹…'
     assert '（压缩包）' in dialog.sources.currentItem().text()
@@ -376,7 +376,7 @@ def test_dialog_delete_on_close_releases_qt_children(dialog_env, app):
 def test_dialog_close_removes_only_own_extract_dirs_and_keeps_downloads(dialog_env, app):
     dialog = _untracked_dialog(dialog_env)
     spin(app, lambda: dialog.loaded is not None)
-    dialog._manual_source(str(FIX / 'toshiuekanojo_cg_save.zip'))
+    dialog._manual_source(str(FIX / 'hoshizora_cg_save.zip'))
     spin(app, lambda: dialog.loaded is not None and dialog.loaded.pack.kind == 'archive')
     first = Path(dialog.loaded.root)
     dialog.sources.setCurrentRow(0)
@@ -414,7 +414,7 @@ def test_closed_destroyed_dialog_cleans_late_extraction(dialog_env, app, monkeyp
         roots.append(Path(loaded.root))
         return loaded
     monkeypatch.setattr(SD.saves, 'load_pack', delayed)
-    dialog._manual_source(str(FIX / 'toshiuekanojo_cg_save.zip'))
+    dialog._manual_source(str(FIX / 'hoshizora_cg_save.zip'))
     spin(app, started.is_set)
     extract_parent = Path(dialog.backup_root) / '_extract/1'
     try:
@@ -467,7 +467,7 @@ def test_failed_extraction_is_cleaned_when_dialog_closes(dialog_env, app, monkey
         paths.append(path)
         raise saves.SaveError('测试解压失败')
     monkeypatch.setattr(SD.saves, 'load_pack', broken_load)
-    dialog._manual_source(str(FIX / 'toshiuekanojo_cg_save.zip'))
+    dialog._manual_source(str(FIX / 'hoshizora_cg_save.zip'))
     spin(app, lambda: '读取存档包失败' in dialog.status.text())
     assert paths and paths[0].exists()
     dialog.close()

@@ -2,6 +2,7 @@
 from datetime import date
 import html
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -13,6 +14,8 @@ import time
 
 from . import binding, names, repository
 from .domain import NotALibrary, SessionActive, TargetExists, WriteConflict, path_key, utc_now
+
+_motion_log = logging.getLogger("galpanel2.motion")
 
 
 def _copy_database(src_conn, dest_conn):
@@ -337,6 +340,20 @@ def _merge_info(c, keep, other, now):
               (summary, ssrc, release, rsrc, cover_source, now, keep))
 
 
+def _merge_routes(c, keep, other):
+    if not _has_table(c, "work_routes"):
+        return
+    if c.execute("SELECT 1 FROM work_routes WHERE work_id=?", (keep,)).fetchone() is not None:
+        return
+    if c.execute("SELECT 1 FROM work_routes WHERE work_id=?", (other,)).fetchone() is None:
+        return
+    c.execute("UPDATE work_routes SET work_id=? WHERE work_id=?", (keep, other))
+    if _has_table(c, "work_route_progress"):
+        c.execute("INSERT OR IGNORE INTO work_route_progress(work_id,node_id,checked_at) "
+                  "SELECT ?,node_id,checked_at FROM work_route_progress WHERE work_id=?", (keep, other))
+        c.execute("DELETE FROM work_route_progress WHERE work_id=?", (other,))
+
+
 def _merge_one(c, keep, other, dropped, now):
     c.execute("UPDATE copies SET work_id=? WHERE work_id=?", (keep, other))
     c.execute("UPDATE play_sessions SET work_id=? WHERE work_id=?", (keep, other))
@@ -366,11 +383,30 @@ def _merge_one(c, keep, other, dropped, now):
         if c.execute("SELECT 1 FROM work_tags WHERE work_id=? AND tag_id=?", (keep, tid)).fetchone():
             continue
         c.execute("INSERT OR IGNORE INTO work_tag_blocks(work_id,tag_id) VALUES(?,?)", (keep, tid))
+    _merge_routes(c, keep, other)
     notes = c.execute("SELECT notes FROM works WHERE id=?", (keep,)).fetchone()[0]
     extra = c.execute("SELECT notes FROM works WHERE id=?", (other,)).fetchone()[0]
     if extra and extra != notes:
         c.execute("UPDATE works SET notes=? WHERE id=?", (extra if not notes else notes + "\n\n" + extra, keep))
     c.execute("DELETE FROM works WHERE id=?", (other,))
+
+
+def _merge_motion_folder(lib_path: str, keep_id: int, other_ids: list[int]) -> None:
+    root = Path(lib_path + ".motion")
+    if not root.is_dir():
+        return
+    keep_dir = root / str(int(keep_id))
+    if keep_dir.exists():
+        return
+    for oid in sorted(other_ids):
+        src_dir = root / str(int(oid))
+        try:
+            if (src_dir / "loop.mp4").is_file() and (src_dir / "poster.jpg").is_file():
+                os.rename(src_dir, keep_dir)
+                break
+        except OSError as exc:
+            _motion_log.warning("Failed to rename motion folder %s -> %s: %s", src_dir, keep_dir, exc)
+            break
 
 
 def merge_works(lib, keep_id: int, keep_revision: int, others: dict[int, int]) -> dict:
@@ -405,6 +441,7 @@ def merge_works(lib, keep_id: int, keep_revision: int, others: dict[int, int]) -
         dropped.sort(key=lambda item: (item["from"], item["site"]))
         _log(c, "merge", backup, {"keep": keep_id, "merged": merged, "dropped_links": dropped})
         revision = c.execute("SELECT revision FROM works WHERE id=?", (keep_id,)).fetchone()[0]
+    _merge_motion_folder(lib.path, keep_id, list(others))
     return {"keep": keep_id, "merged": [item["id"] for item in merged], "revision": revision,
             "dropped_links": dropped, "backup": backup}
 

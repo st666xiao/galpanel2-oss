@@ -92,8 +92,10 @@ def test_detail_links_byline_and_old_text(window,app,meta_library):
     p=opened(window,app,meta_library);_,a,b,fan,school,pix=meta_library
     p.select_work(2);d=p.detail
     assert d.byline_text()=='Sample、Lantern' and '标签' in d.facts.text()
-    d.activate_link(f'brand:{b}');d.activate_link(f'tag:{fan}')
-    assert p.meta_filter.brands_in=={b} and p.meta_filter.tags_in=={fan}
+    d.activate_link(f'brand:{b}')
+    assert p.meta_filter.brands_in=={b} and not p.meta_filter.tags_in
+    d.activate_link(f'tag:{fan}')
+    assert p.meta_filter.tags_in=={fan} and not p.meta_filter.brands_in
     p.clear_meta_filter();p.select_work(5)
     assert d.byline_text()=='[Gearbox]' and '旧社团' in d.facts.text() \
            and '还没整理成品牌' in d.facts.text()

@@ -98,18 +98,18 @@ def click(widget, pos=None):
 def test_segments_counts_and_recent_sort(app, window, lite_b_library):
     p = opened(app, window, lite_b_library)
     assert tuple(L.SEGMENTS) == ("全部", "未绑定", "最近玩")
-    assert p.segment_counts == {"全部": 5, "未绑定": 3, "最近玩": 2}
-    for name, label, count in (("segAll", "全部", 5), ("segUnbound", "未绑定", 3), ("segRecent", "最近玩", 2)):
+    assert p.segment_counts == {"全部": 4, "未绑定": 2, "最近玩": 2}
+    for name, label, count in (("segAll", "全部", 4), ("segUnbound", "未绑定", 2), ("segRecent", "最近玩", 2)):
         b = btn(p, name)
         display = "缺资料" if label == "未绑定" else label
         assert b.accessibleName() == label and display in b.text() and str(count) in b.text()
     click(btn(p, "segUnbound"))
-    assert sorted(p.visible_work_ids()) == [2, 3, 6]
+    assert sorted(p.visible_work_ids()) == [2, 6]
     click(btn(p, "segRecent"))
     assert p.visible_work_ids() == [4, 1]
     assert not p.order.isEnabled()
     click(btn(p, "segAll"))
-    assert p.order.isEnabled() and sorted(p.visible_work_ids()) == [1, 2, 3, 4, 6]
+    assert p.order.isEnabled() and sorted(p.visible_work_ids()) == [1, 2, 4, 6]
     assert [p.order.itemText(i) for i in range(p.order.count())] == ["加入顺序", "标题", "最近游玩"]
     p.set_filter("隐藏")
     assert p.visible_work_ids() == [5]
@@ -136,13 +136,14 @@ def test_filter_row_state_buttons(app, window, lite_b_library):
     assert row.isAncestorOf(p.brand_button) and row.isAncestorOf(p.tag_button)
     click(btn(p, "filterButton"))
     assert row.isVisible()
-    for text in ("压缩包", "不可访问", "待整理", "最近加入", "隐藏"):
+    for text in ("不可访问", "待整理", "最近加入", "隐藏"):
         assert any(b.isVisible() and b.text() == text for b in row.findChildren(QAbstractButton)), text
-    archive = next(b for b in row.findChildren(QAbstractButton) if b.text() == "压缩包")
-    click(archive)
-    assert p.filter_name == "压缩包" and p.visible_work_ids() == [3] and archive.highlight
-    click(archive)
-    assert p.filter_name == "全部" and not archive.highlight
+    assert not any(b.text() == "压缩包" for b in row.findChildren(QAbstractButton))
+    missing_chip = next(b for b in row.findChildren(QAbstractButton) if b.text() == "不可访问")
+    click(missing_chip)
+    assert p.filter_name == "不可访问" and p.visible_work_ids() == [6] and missing_chip.highlight
+    click(missing_chip)
+    assert p.filter_name == "全部" and not missing_chip.highlight
     p.brand_button.click()
     app.processEvents()
     assert p.brand_popover.isVisible()
@@ -171,8 +172,8 @@ def test_header_search_only_on_library(app, window, lite_b_library):
     assert window.header.isAncestorOf(p.search) and p.search.objectName() == "headerSearch"
     assert p.search.width() in (220, 340) and p.search.height() == 34
     assert "搜索" in p.search.placeholderText() and p.search.isClearButtonEnabled()
-    p.search.setText("Charlie")
-    assert p.visible_work_ids() == [3]
+    p.search.setText("Bravo")
+    assert p.visible_work_ids() == [2]
     p.search.clear()
     window.show_tidy()
     wait(app, window)
@@ -193,17 +194,17 @@ def test_find_rect_click_and_normal_card_click(app, window, lite_b_library):
             if work.id == wid:
                 return p.view.visualRect(p.model.index(i, 0))
         raise AssertionError(wid)
-    r3 = delegate.find_rect(rect_for(3))
+    r2 = delegate.find_rect(rect_for(2))
     r1 = delegate.find_rect(rect_for(1))
-    assert r3 is not None and r1 is None
-    assert rect_for(3).contains(r3.toRect())
+    assert r2 is not None and r1 is None
+    assert rect_for(2).contains(r2.toRect())
     assert hasattr(delegate, "find_rect") and delegate.hover_row == -1
     before = p.selected_ids()
-    click(p.view.viewport(), r3.center().toPoint())
-    assert calls == [3] and p.selected_ids() == before
-    other = rect_for(1).topLeft() + (r3.center() - rect_for(3).topLeft()).toPoint()
+    click(p.view.viewport(), r2.center().toPoint())
+    assert calls == [2] and p.selected_ids() == before
+    other = rect_for(1).topLeft() + (r2.center() - rect_for(2).topLeft()).toPoint()
     click(p.view.viewport(), other)
-    assert calls == [3] and p.selected_ids() == [1]
+    assert calls == [2] and p.selected_ids() == [1]
 
 
 def test_grid_is_six_columns_at_1440(app, window, lite_b_library):
@@ -221,8 +222,8 @@ def test_grid_is_six_columns_at_1440(app, window, lite_b_library):
     assert 4 <= cols <= 6
     assert 176 <= p.view.itemDelegate().card_width <= 240
     assert p.view.uniformItemSizes()
-    assert p.model.rowCount() == 6
-    positions = [p.view.visualRect(p.model.index(row, 0)).top() for row in range(min(cols, 6))]
+    assert p.model.rowCount() == 5
+    positions = [p.view.visualRect(p.model.index(row, 0)).top() for row in range(min(cols, 5))]
     assert len(set(positions)) == 1, positions
     window.resize(1100, 800)
     app.processEvents()
@@ -287,7 +288,7 @@ def test_empty_states_and_selection_bar(app, window, lite_b_library, tmp_path):
     assert clear.isVisible()
     click(clear)
     assert p.search.text() == "" and p.filter_name == "全部" and p.meta_filter.is_empty()
-    assert sorted(p.visible_work_ids()) == [1, 2, 3, 4, 6]
+    assert sorted(p.visible_work_ids()) == [1, 2, 4, 6]
     bar = find(p, QWidget, "selectionBar")
     assert bar is p.selection_bar and not bar.isVisible()
     sm = p.view.selectionModel()

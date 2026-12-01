@@ -18,13 +18,13 @@ def test_archive_beside_folder_is_not_packed():
 def test_added_order_defaults_newest_first_and_flips(app, window, lite_b_library):
     p = opened(app, window, lite_b_library)
     assert p.order.currentIndex() == 0 and p.order_desc
-    assert p.visible_work_ids() == [6, 4, 3, 2, 1]
+    assert p.visible_work_ids() == [6, 4, 2, 1]
     click(btn(p, "orderDir"))
-    assert not p.order_desc and p.visible_work_ids() == [1, 2, 3, 4, 6]
+    assert not p.order_desc and p.visible_work_ids() == [1, 2, 4, 6]
     p.order.setCurrentIndex(1)
-    assert not p.order_desc and [w.title for w in p.model.works] == ["Alpha", "Bravo", "Charlie", "Delta", "Foxtrot"]
+    assert not p.order_desc and [w.title for w in p.model.works] == ["Alpha", "Bravo", "Delta", "Foxtrot"]
     click(btn(p, "orderDir"))
-    assert [w.title for w in p.model.works] == ["Foxtrot", "Delta", "Charlie", "Bravo", "Alpha"]
+    assert [w.title for w in p.model.works] == ["Foxtrot", "Delta", "Bravo", "Alpha"]
     p.order.setCurrentIndex(0)
     assert p.order_desc and p.visible_work_ids()[0] == 6
     click(btn(p, "segRecent"))

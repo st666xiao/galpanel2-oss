@@ -210,3 +210,23 @@ JSON-RPC 协议错误另使用 -32700（JSON 解析）、-32600（无效请求�
 DLsite 可能对部分地区 IP 隐藏资料；F95 匿名请求受限流和访问限制；Bangumi 成人条目可见性可能需要用户配置 token（当前 agent 以匿名模式请求，不自动读取 GUI token）；FANZA 没有实现。本接口不提供登录或绕过访问限制。
 
 不支持远程库共享写入、自动合并、删除或移动。core 的解绑不回滚已经导入的标题、品牌和简介。平台信息需人工核验。MCP 只实现上述基础 stdio 方法，不提供订阅、资源、提示模板或 HTTP transport。站点搜索的标题相似度不构成绑定授权。
+
+## 第二个 MCP：galpanel2-mcp-live（GUI 开着也能用）
+
+`galpanel2-mcp`（上文）与 `galpanel2-mcp-live` 是两套独立的工具集，按需要选一个接入：
+
+| | `galpanel2-mcp` | `galpanel2-mcp-live` |
+|---|---|---|
+| 写入方式 | 预览后带 revision 直接写库 | 小改动直接写，其余进提案队列，在界面里确认 |
+| GUI 打开时 | 只能读和预览 | 写入请求转交给正在运行的 GUI |
+| 联网检索 | 检索类工具可用 | 默认关闭，加 `--allow-network` 才开 |
+
+```powershell
+galpanel2-mcp-live --library D:\Library\library.galdb
+# 源码版：python -m galpanel2.mcp_live --library D:\Library\library.galdb
+```
+
+- `--write-policy tiered`（默认）：状态、标签、备注这类小改动直接写；绑定资料、整理、搬动、路线图只生成提案。
+- `--write-policy propose_only`：全部生成提案；`--write-policy ro`：只读。
+- `--client-name`：记录提案来自哪个客户端。
+- 返回内容会遮掉本机的 Bangumi token 和代理密码。作品资料与文件路径会发给你接入的 AI 客户端，接入前请确认可以接受。

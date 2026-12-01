@@ -87,7 +87,7 @@ def test_cli_help_lists_run():
 
 
 def make_game(root):
-    g = root / "Games" / "[240329][1265724][社团] 作品"
+    g = root / "Games" / "[240329][1200003][社团] 作品"
     g.mkdir(parents=True)
     (g / "Game.exe").write_bytes(b"MZ")
     (g / "steam_appid.txt").write_text("1234560", encoding="utf-8")

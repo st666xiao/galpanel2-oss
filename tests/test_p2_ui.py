@@ -65,8 +65,8 @@ def test_stop_rejected_keeps_window_library_and_title(window, app, library, monk
     cp=window.library_page.detail.current_copy()
     class Fake:
         work_id=window.library_page.detail.work.id
-    window.tracker=Fake()
-    window._playing_title='Story'
+        title='Story'
+    window.trackers[Fake.work_id]=Fake()
     calls=[]
     monkeypatch.setattr(window,'confirm_stop_tracking',lambda title,action:calls.append((title,action)) or False)
     window.show_title()
@@ -79,7 +79,7 @@ def test_stop_rejected_keeps_window_library_and_title(window, app, library, monk
     assert calls==[('Story','title'),('Story','library'),('Story','close')]
     window.remove_work(window.tracker.work_id)
     assert window.last_message=='这部作品正在游玩，结束后再移除。'
-    window.tracker=None
+    window.trackers.clear()
 
 
 def test_upgrade_declined_no_file_or_lock_changes(window,app,tmp_path,monkeypatch):

@@ -12,7 +12,7 @@ The interface is primarily Chinese. No games are included. Titles, studios, meta
 
 ### A visual library
 
-Browse a poster wall, open game details, and check summaries, studios, tags, file locations and play history. The default media theme is dark; day and night themes are also available.
+Browse a poster wall, open game details, and check summaries, studios, tags, file locations and play history. The default theme is Sakura (night blossom); dark media, day and night themes are also available.
 
 <img src="docs/screenshots/detail.png" alt="Game details" width="720">
 
@@ -122,7 +122,7 @@ File mode passes a prompt file and reads JSON from `{out}` (or stdout if the fil
 & "$env:LOCALAPPDATA\Programs\GalPanel2\galpanel2-mcp.exe" --library D:\Library\library.galdb --lock-library
 ```
 
-Source equivalents are `python -m galpanel2.agent` and `python -m galpanel2.mcp`. Writes preview by default and require explicit application, lock checks, revision checks and backups. See the [AI control guide](docs/AI-CONTROL.md) for client configuration and the complete workflow (Chinese).
+Source equivalents are `python -m galpanel2.agent` and `python -m galpanel2.mcp`. `galpanel2-mcp-live` additionally lets an AI submit proposals while the GUI is open. Writes preview by default and require explicit application, lock checks, revision checks and backups. See the [AI control guide](docs/AI-CONTROL.md) for client configuration and the complete workflow (Chinese).
 
 ## FAQ
 

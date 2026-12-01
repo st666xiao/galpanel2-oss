@@ -1,6 +1,6 @@
 """Pure, offline records and conservative title matching."""
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Iterable
@@ -11,6 +11,7 @@ import re
 import unicodedata
 
 from . import names, meta
+from .catalog_types import CatalogBrand, CatalogEntry, CatalogRelation, CatalogTag
 from .domain import SiteNotFound
 
 SITES = ("dlsite", "vndb", "bangumi", "steam", "f95")
@@ -448,3 +449,316 @@ def grade(query: str, record: Record) -> tuple[str, float]:
 def rank(query: str, records: Iterable[Record]) -> list[Candidate]:
     result = [Candidate(r, *grade(query, r)) for r in records]
     return sorted(result, key=lambda c: ({"ok": 0, "near": 1, "no": 2}[c.grade], -c.score, SITE_ORDER.index(c.record.site)))
+
+
+_VNDB_REL_KIND = {
+    "seq": "sequel",
+    "preq": "prequel",
+    "side": "side",
+    "set": "side",
+    "orig": "parent",
+    "alt": "similar",
+    "char": "similar",
+    "ser": "similar",
+    "fan": "similar",
+}
+
+
+def _float_or_none(value):
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _int_or_none(value):
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _vndb_entry(r: dict) -> CatalogEntry:
+    sid = str(r["id"])
+    title = _text(r.get("alttitle")) or _text(r.get("title")) or sid
+    titles = r.get("titles") or []
+    translated = next(
+        (
+            _text(t.get("title"))
+            for lang in ("zh-Hans", "zh-Hant")
+            for t in titles
+            if isinstance(t, dict) and t.get("lang") == lang and _text(t.get("title"))
+        ),
+        None,
+    )
+    brands = []
+    for d in r.get("developers") or []:
+        if not isinstance(d, dict):
+            continue
+        bname = _text(d.get("name"))
+        if bname:
+            brands.append(CatalogBrand(_text(d.get("id")), bname, meta.name_key(bname)))
+    tags = []
+    for t in r.get("tags") or []:
+        if not isinstance(t, dict) or not t.get("id") or not t.get("name"):
+            continue
+        rating = _float_or_none(t.get("rating")) or 0.0
+        if (t.get("spoiler") or 0) != 0 or rating < 1.5:
+            continue
+        tags.append(CatalogTag(str(t["id"]), str(t["name"]), round(rating / 3.0, 3)))
+    return CatalogEntry(
+        site="vndb",
+        site_id=sid,
+        url=site_url("vndb", sid),
+        title=title,
+        translated_title=translated,
+        release_date=_date(r.get("released")),
+        summary=_text(clean_bbcode(r.get("description"))),
+        cover_url=_https((r.get("image") or {}).get("url") if isinstance(r.get("image"), dict) else None),
+        rating=_float_or_none(r.get("rating")),
+        popularity=_int_or_none(r.get("votecount")),
+        brands=tuple(brands),
+        tags=tuple(tags),
+        raw_json=json.dumps(r, ensure_ascii=False),
+    )
+
+
+def parse_vndb_catalog(data) -> list[CatalogEntry]:
+    out: list[CatalogEntry] = []
+    for r in (data.get("results") if isinstance(data, dict) else None) or []:
+        if isinstance(r, dict) and r.get("id"):
+            out.append(_vndb_entry(r))
+    return out
+
+
+def parse_vndb_relations(data, src_id: str) -> tuple[list[CatalogEntry], list[CatalogRelation]]:
+    results = (data.get("results") if isinstance(data, dict) else None) or []
+    if not results or not isinstance(results[0], dict):
+        return [], []
+    entries: list[CatalogEntry] = []
+    relations: list[CatalogRelation] = []
+    seen: set[str] = set()
+    for rel in results[0].get("relations") or []:
+        if not isinstance(rel, dict) or not rel.get("id"):
+            continue
+        dst_id = str(rel["id"])
+        if dst_id == str(src_id) or dst_id in seen:
+            continue
+        seen.add(dst_id)
+        entries.append(_vndb_entry(rel))
+        kind = _VNDB_REL_KIND.get(str(rel.get("relation") or ""), "similar")
+        weight = 1.0 if rel.get("relation_official", True) else 0.6
+        relations.append(CatalogRelation("vndb", str(src_id), "vndb", dst_id, kind, weight))
+    return entries, relations
+
+
+def parse_dlsite_fsr_ids(html_text: str) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for m in re.finditer(r"(?<![A-Za-z0-9])((?:RJ|VJ|BJ|RE)\d{6,8})(?![0-9])", html_text or "", re.I):
+        code = m.group(1).upper()
+        if code not in seen:
+            seen.add(code)
+            out.append(code)
+    return out
+
+
+def _dlsite_entry_from_dict(x: dict, fallback_id: str | None = None) -> CatalogEntry | None:
+    workno = (_text(x.get("workno")) or _text(x.get("product_id")) or fallback_id)
+    if not workno:
+        return None
+    workno = workno.upper()
+    section = _text(x.get("site_id")) or {"RJ": "maniax", "RE": "maniax", "VJ": "pro", "BJ": "books"}.get(
+        workno[:2], "maniax"
+    )
+    url = f"https://www.dlsite.com/{section}/work/=/product_id/{workno}.html"
+    title = _text(x.get("work_name")) or _text(x.get("title")) or workno
+    img_main = x.get("image_main")
+    cover = _https(
+        (img_main.get("url") if isinstance(img_main, dict) else None)
+        or x.get("work_image")
+        or x.get("image_thumb")
+    )
+    brands = []
+    maker_name = _text(x.get("maker_name"))
+    if maker_name:
+        brands.append(CatalogBrand(_text(x.get("maker_id")), maker_name, meta.name_key(maker_name)))
+    tags = []
+    raw_genres = x.get("genres")
+    if isinstance(raw_genres, list):
+        for g in raw_genres:
+            if isinstance(g, dict) and g.get("id") is not None and g.get("name"):
+                tags.append(CatalogTag(str(g["id"]), str(g["name"]), 1.0))
+    elif isinstance(raw_genres, dict):
+        for gid, gname in raw_genres.items():
+            if gname:
+                tags.append(CatalogTag(str(gid), str(gname), 1.0))
+    return CatalogEntry(
+        site="dlsite",
+        site_id=workno,
+        url=url,
+        title=title,
+        translated_title=None,
+        release_date=_date(str(x.get("regist_date") or "")[:10]),
+        summary=_text(x.get("intro_s")),
+        cover_url=cover,
+        rating=_float_or_none(x.get("rate_average_2dp")),
+        popularity=_int_or_none(x.get("dl_count")),
+        brands=tuple(brands),
+        tags=tuple(tags),
+        raw_json=json.dumps(x, ensure_ascii=False),
+    )
+
+
+def parse_dlsite_ajax_info(data) -> list[CatalogEntry]:
+    entries: list[CatalogEntry] = []
+    if isinstance(data, list):
+        for x in data:
+            if isinstance(x, dict):
+                e = _dlsite_entry_from_dict(x)
+                if e is not None:
+                    entries.append(e)
+    elif isinstance(data, dict):
+        if "workno" in data:
+            e = _dlsite_entry_from_dict(data)
+            if e is not None:
+                entries.append(e)
+        else:
+            for key, val in data.items():
+                if isinstance(val, dict):
+                    e = _dlsite_entry_from_dict(val, key)
+                    if e is not None:
+                        entries.append(e)
+    return entries
+
+
+def parse_dlsite_recommends(data, src_id: str) -> tuple[list[CatalogEntry], list[CatalogRelation]]:
+    src = str(src_id).upper()
+    rows = []
+    if isinstance(data, list):
+        rows = data
+    elif isinstance(data, dict):
+        for key in ("recommend", "recommends", "data", src, src.lower()):
+            if isinstance(data.get(key), list):
+                rows = data[key]
+                break
+        if not rows:
+            rows = [v for v in data.values() if isinstance(v, dict)]
+    entries: list[CatalogEntry] = []
+    relations: list[CatalogRelation] = []
+    seen: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        e = _dlsite_entry_from_dict(row)
+        if e is None or e.site_id == src or e.site_id in seen:
+            continue
+        seen.add(e.site_id)
+        entries.append(e)
+        relations.append(CatalogRelation("dlsite", src, "dlsite", e.site_id, "also_bought", 1.0))
+    return entries, relations
+
+
+def parse_f95_catalog(data) -> list[CatalogEntry]:
+    msg = data.get("msg") if isinstance(data, dict) else None
+    rows = msg.get("data") if isinstance(msg, dict) else None
+    out: list[CatalogEntry] = []
+    for row in rows or []:
+        if not isinstance(row, dict) or row.get("thread_id") is None:
+            continue
+        sid = str(row["thread_id"])
+        title = _text(row.get("title")) or sid
+        creator = row.get("creator")
+        if isinstance(creator, dict):
+            creator = creator.get("name")
+        brands = ()
+        if isinstance(creator, str) and creator.strip():
+            cname = creator.strip()
+            brands = (CatalogBrand(None, cname, meta.name_key(cname)),)
+        cover = _https(row.get("cover"))
+        if not cover and isinstance(row.get("screens"), list):
+            cover = next((u for u in (_https(x) for x in row["screens"]) if u), None)
+        rel_date = _date(str(row.get("date") or "")[:10])
+        if rel_date is None and isinstance(row.get("ts"), (int, float)):
+            try:
+                rel_date = datetime.fromtimestamp(float(row["ts"]), tz=timezone.utc).date().isoformat()
+            except (OSError, OverflowError, ValueError):
+                rel_date = None
+        tags = []
+        for t in row.get("tags") or []:
+            if isinstance(t, dict):
+                tk = str(t.get("id") or t.get("tag_key") or t.get("name") or "").strip()
+                tx = str(t.get("name") or t.get("text") or tk).strip()
+                if tk:
+                    tags.append(CatalogTag(tk, tx, 1.0))
+            elif t is not None and str(t).strip():
+                ts = str(t).strip()
+                tags.append(CatalogTag(ts, ts, 1.0))
+        out.append(
+            CatalogEntry(
+                site="f95",
+                site_id=sid,
+                url=site_url("f95", sid),
+                title=title,
+                translated_title=None,
+                release_date=rel_date,
+                summary=None,
+                cover_url=cover,
+                rating=_float_or_none(row.get("rating")),
+                popularity=_int_or_none(row.get("likes")),
+                brands=brands,
+                tags=tuple(tags),
+                raw_json=json.dumps(row, ensure_ascii=False),
+            )
+        )
+    return out
+
+
+_BGM_REL_KIND = {
+    "续集": "sequel",
+    "前传": "prequel",
+    "番外篇": "side",
+    "相同世界观": "side",
+    "不同演绎": "side",
+    "主线故事": "parent",
+}
+
+
+def parse_bgm_relations(data, src_id: str) -> tuple[list[CatalogEntry], list[CatalogRelation]]:
+    if not isinstance(data, list):
+        return [], []
+    src = str(src_id)
+    entries: list[CatalogEntry] = []
+    relations: list[CatalogRelation] = []
+    seen: set[str] = set()
+    for row in data:
+        if not isinstance(row, dict) or row.get("type") != 4 or row.get("id") is None:
+            continue
+        dst = str(row["id"])
+        if dst == src or dst in seen:
+            continue
+        seen.add(dst)
+        imgs = row.get("images") if isinstance(row.get("images"), dict) else {}
+        cover = _https(imgs.get("large") or imgs.get("common") or imgs.get("medium"))
+        title = _text(row.get("name")) or _text(row.get("name_cn")) or dst
+        entries.append(
+            CatalogEntry(
+                site="bangumi",
+                site_id=dst,
+                url=site_url("bangumi", dst),
+                title=title,
+                translated_title=_text(row.get("name_cn")),
+                release_date=_date(row.get("date")),
+                summary=None,
+                cover_url=cover,
+                rating=None,
+                popularity=None,
+                brands=(),
+                tags=(),
+                raw_json=json.dumps(row, ensure_ascii=False),
+            )
+        )
+        rel_name = str(row.get("relation") or "").strip()
+        kind = _BGM_REL_KIND.get(rel_name, "similar")
+        relations.append(CatalogRelation("bangumi", src, "bangumi", dst, kind, 1.0))
+    return entries, relations

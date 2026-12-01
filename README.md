@@ -14,7 +14,7 @@ GalPanel2 is a Windows desktop library manager for locally owned visual novels a
 
 ### 海报墙与作品详情
 
-按封面浏览收藏，在详情中查看简介、品牌、标签、游玩记录与文件位置。默认是深色 media 主题，也有日间、夜间主题。
+按封面浏览收藏，在详情中查看简介、品牌、标签、游玩记录与文件位置。默认是夜樱主题，另有深色 media、日间、夜间主题。首页有横幅、继续游戏和最近加入；启动画面与首页可播放动态海报。
 
 <img src="docs/screenshots/detail.png" alt="作品详情" width="720">
 
@@ -43,6 +43,14 @@ GalPanel2 is a Windows desktop library manager for locally owned visual novels a
 ### 存档导入
 
 详情页「存档」提供 2DFan 存档查找与导入流程，应用前先确认目标位置。存档备份和库备份是两回事：备份库不能代替备份游戏存档。
+
+### 路线图、推荐与厂商
+
+详情页「路线图」可从攻略或 Ren'Py 脚本整理出选择支流程并打卡；另有推荐、新作雷达和厂商页。
+
+### 翻译伴侣、压缩包与触屏
+
+启动游戏时可同时拉起 LunaTranslator（默认关闭）；压缩包页记录解压密码和备注；翻页按钮让触屏和远程操作只靠点按完成。
 
 ### AI 识别与 AI 调控
 
@@ -116,7 +124,7 @@ HTTP 后端请求 `POST {base_url}/chat/completions`。远程端点必须 HTTPS�
 {"backend":"command","argv":["your-ai-tool","--prompt","{prompt}","--output","{out}"],"mode":"file","timeout":300}
 ```
 
-`file` 模式把提示文件路径传给命令，读取 `{out}` 中的 JSON（空文件时可从 stdout 读）；`stdin` 模式从标准输入读提示并向 stdout 输出 JSON。另支持 `{dir}`、`{timeout}`。识别是源码 CLI 功能，发行包提供的三个入口不包含独立 identify EXE。
+`file` 模式把提示文件路径传给命令，读取 `{out}` 中的 JSON（空文件时可从 stdout 读）；`stdin` 模式从标准输入读提示并向 stdout 输出 JSON。另支持 `{dir}`、`{timeout}`。识别是源码 CLI 功能，发行包提供的四个入口不包含独立 identify EXE。
 
 ## AI 调控
 
@@ -127,7 +135,7 @@ HTTP 后端请求 `POST {base_url}/chat/completions`。远程端点必须 HTTPS�
 & "$env:LOCALAPPDATA\Programs\GalPanel2\galpanel2-mcp.exe" --library D:\Library\library.galdb --lock-library
 ```
 
-源码对应 `python -m galpanel2.agent` 和 `python -m galpanel2.mcp`。修改默认先预览，真正写入需显式应用，并检查写锁、revision 和备份。客户端配置和完整操作见 [AI 调控与资料绑定指南](docs/AI-CONTROL.md)。
+源码对应 `python -m galpanel2.agent` 和 `python -m galpanel2.mcp`。另有 `galpanel2-mcp-live`，GUI 打开时也能让 AI 提交修改提案。修改默认先预览，真正写入需显式应用，并检查写锁、revision 和备份。客户端配置和完整操作见 [AI 调控与资料绑定指南](docs/AI-CONTROL.md)。
 
 ## FAQ
 

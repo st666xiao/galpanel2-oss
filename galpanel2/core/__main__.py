@@ -2,14 +2,15 @@
 import argparse
 from dataclasses import asdict, is_dataclass
 import json
+from pathlib import Path
 import sys
 
 from .legacy import inspect_legacy, import_legacy, verify_import
 from .compare import compare_libraries
 from .store import upgrade_library, open_library
 from .play import playtime, list_playtimes
-from . import meta, records, sites, binding, tidy
-from .repository import get_work
+from . import binding, discover_cache, discover_sync, meta, proposals, recommend, records, routes, sites, tidy
+from .repository import get_work, list_works
 
 
 def _id_list(text):
@@ -138,6 +139,56 @@ def main(argv=None):
     p = tidy_sub.add_parser("legacy-summary")
     p.add_argument("ids")
     tidy_sub.add_parser("log")
+    disc_p = sub.add_parser("discover")
+    disc_sub = disc_p.add_subparsers(dest="discover_command", required=True)
+    p = disc_sub.add_parser("recommend")
+    p.add_argument("library")
+    p.add_argument("work_id", type=int)
+    p.add_argument("--scope", choices=("all", "local", "external"), default="all")
+    p.add_argument("--limit", type=int, default=12)
+    p = disc_sub.add_parser("radar")
+    p.add_argument("library")
+    p = disc_sub.add_parser("stats")
+    p.add_argument("library")
+    p = disc_sub.add_parser("sync")
+    p.add_argument("library")
+    p.add_argument("--work", type=int)
+    p.add_argument("--brand", type=int)
+    p.add_argument("--no-thumbs", action="store_true")
+    p.add_argument("--force", action="store_true")
+    route_p = sub.add_parser("route")
+    route_sub = route_p.add_subparsers(dest="route_command", required=True)
+    p = route_sub.add_parser("show")
+    p.add_argument("library")
+    p.add_argument("work_id", type=int)
+    p = route_sub.add_parser("import")
+    p.add_argument("library")
+    p.add_argument("work_id", type=int)
+    p.add_argument("json_file")
+    p.add_argument("--source-kind", choices=routes.SOURCE_KINDS, default="manual")
+    p.add_argument("--source-label", default="")
+    p = route_sub.add_parser("progress")
+    p.add_argument("library")
+    p.add_argument("work_id", type=int)
+    p.add_argument("node_id")
+    grp = p.add_mutually_exclusive_group(required=True)
+    grp.add_argument("--done", action="store_true")
+    grp.add_argument("--undone", action="store_true")
+    p = route_sub.add_parser("delete")
+    p.add_argument("library")
+    p.add_argument("work_id", type=int)
+    prop_p = sub.add_parser("proposals")
+    prop_p.add_argument("library")
+    prop_sub = prop_p.add_subparsers(dest="proposals_command", required=True)
+    p = prop_sub.add_parser("list")
+    p.add_argument("--status", default="pending")
+    p.add_argument("--kind")
+    p.add_argument("--limit", type=int, default=50)
+    p = prop_sub.add_parser("apply")
+    p.add_argument("proposal_id")
+    p = prop_sub.add_parser("reject")
+    p.add_argument("proposal_id")
+    p.add_argument("--note", default="")
     args = ap.parse_args(argv)
     try:
         if args.command == "info":
@@ -203,6 +254,104 @@ def main(argv=None):
                 result, code = [asdict(t) for t in times], 0
         elif args.command == "tidy":
             result, code = _tidy(args)
+        elif args.command == "discover":
+            if args.discover_command == "recommend":
+                with open_library(args.library, readonly=True) as lib:
+                    works = list_works(lib, include_hidden=True)
+                    metas = meta.list_work_meta(lib)
+                    brands = meta.list_brands(lib)
+                    tags = meta.list_tags(lib)
+                    infos = {w.id: binding.get_info(lib, w.id) for w in works}
+                    links = binding.list_links(lib)
+                    snap = recommend.load_discover_snapshot(lib)
+                    get_work(lib, args.work_id)
+                    items = recommend.recommend_for_work(
+                        args.work_id, works, metas, brands, tags, infos, links, snap,
+                        scope=args.scope, limit=args.limit,
+                    )
+                    result = [asdict(x) for x in items]
+                    code = 0
+            elif args.discover_command == "radar":
+                with open_library(args.library, readonly=True) as lib:
+                    works = list_works(lib, include_hidden=True)
+                    brands = meta.list_brands(lib)
+                    tags = meta.list_tags(lib)
+                    infos = {w.id: binding.get_info(lib, w.id) for w in works}
+                    links = binding.list_links(lib)
+                    snap = recommend.load_discover_snapshot(lib)
+                    result = [asdict(x) for x in recommend.list_radar_items(snap, brands, tags, links, works, infos)]
+                    code = 0
+            elif args.discover_command == "stats":
+                with open_library(args.library, readonly=True) as lib:
+                    cache = discover_cache.DiscoverCache(lib.path, lib.uuid, readonly=True)
+                    result, code = asdict(cache.stats()), 0
+            else:
+                with open_library(args.library, readonly=True) as lib:
+                    lib_path, lib_uuid = lib.path, lib.uuid
+                    if args.work is not None:
+                        tasks = discover_sync.plan_work_sync(lib, args.work, force=True)
+                    elif args.brand is not None:
+                        tasks = discover_sync.plan_brand_sync(lib, args.brand, force=True)
+                    else:
+                        opts = discover_sync.SyncOptions(
+                            download_thumbs=not args.no_thumbs, force=args.force
+                        )
+                        tasks = discover_sync.plan_full_sync(lib, opts)
+                client = sites.SiteClient(sites.default_transport(), token=sites.read_token())
+                summary = discover_sync.run_sync(
+                    lib_path, lib_uuid, tasks, client, download_thumbs=not args.no_thumbs
+                )
+                result, code = asdict(summary), 0
+        elif args.command == "route":
+            if args.route_command == "show":
+                with open_library(args.library, readonly=True) as lib:
+                    get_work(lib, args.work_id)
+                    r = routes.get_route(lib, args.work_id)
+                    result = routes.route_to_dict(r) if r is not None else None
+                    code = 0
+            elif args.route_command == "import":
+                payload = json.loads(Path(args.json_file).read_text(encoding="utf-8-sig"))
+                if not isinstance(payload, dict):
+                    raise ValueError("Route JSON must be an object")
+                graph_obj = payload["graph"] if ("graph" in payload and "nodes" not in payload) else payload
+                with open_library(args.library) as lib:
+                    r = routes.save_route(
+                        lib,
+                        args.work_id,
+                        graph_obj,
+                        source_kind=args.source_kind,
+                        source_label=args.source_label or Path(args.json_file).name,
+                    )
+                    result, code = routes.route_to_dict(r), 0
+            elif args.route_command == "progress":
+                with open_library(args.library) as lib:
+                    prog = routes.set_node_progress(lib, args.work_id, args.node_id, bool(args.done))
+                    result = {"work_id": args.work_id, "node_id": args.node_id, "done": bool(args.done),
+                              "progress": sorted(prog)}
+                    code = 0
+            else:
+                with open_library(args.library) as lib:
+                    deleted = routes.delete_route(lib, args.work_id)
+                    result, code = {"work_id": args.work_id, "deleted": deleted}, 0
+        elif args.command == "proposals":
+            if args.proposals_command == "list":
+                with open_library(args.library, readonly=True) as lib:
+                    pstore = proposals.ProposalStore(lib.path, lib.uuid)
+                    result, code = {
+                        "library_uuid": lib.uuid,
+                        "pending_count": pstore.count_pending(),
+                        "proposals": pstore.list(status=args.status, kind=args.kind, limit=args.limit),
+                    }, 0
+            elif args.proposals_command == "apply":
+                with open_library(args.library) as lib:
+                    pstore = proposals.ProposalStore(lib.path, lib.uuid)
+                    result, code = proposals.apply_proposal(
+                        lib, pstore, args.proposal_id
+                    ), 0
+            else:
+                with open_library(args.library, readonly=True) as lib:
+                    pstore = proposals.ProposalStore(lib.path, lib.uuid)
+                    result, code = pstore.reject(args.proposal_id, note=args.note), 0
         else:
             result, code = compare_libraries(args.a, args.b), 0
         print(json.dumps(asdict(result) if is_dataclass(result) else result, ensure_ascii=False))

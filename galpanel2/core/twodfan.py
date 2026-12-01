@@ -39,8 +39,39 @@ class DownloadDetail:
     description: str
 
 
+@dataclass(frozen=True)
+class GuideItem:
+    id: int
+    title: str
+    kind: str = ""
+    author: str = ""
+    excerpt: str = ""
+    url: str = ""
+
+
+@dataclass(frozen=True)
+class GuideContent:
+    id: int
+    title: str
+    text: str
+    page_urls: tuple[str, ...] = ()
+    next_page_url: str | None = None
+
+
 def search_url(keyword: str) -> str:
     return BASE + '/subjects/search?keyword=' + quote(keyword)
+
+
+def subject_url(subject_id: int) -> str:
+    return BASE + f'/subjects/{subject_id}'
+
+
+def subject_guides_url(subject_id: int) -> str:
+    return BASE + f'/subjects/{subject_id}/topics'
+
+
+def topic_url(topic_id: int) -> str:
+    return BASE + f'/topics/{topic_id}'
 
 
 def subject_saves_url(subject_id: int) -> str:
@@ -123,8 +154,213 @@ def _id(node, kind):
     return int(match[1]) if match else None
 
 
+def _topic_id_from_href(href: str) -> int | None:
+    if not href:
+        return None
+    path = urlsplit(href).path
+    match = re.fullmatch(r'/topics/(\d+)', path)
+    return int(match[1]) if match else None
+
+
 def _flat(node):
     return ' '.join(node.text().split())
+
+
+_GUIDE_KEYWORDS = ('攻略', '流程', '分支', '路线', '路線', '全cg', '全结局', '结局', 'walkthrough', 'guide', 'route')
+_GUIDE_SKIP_NODES = {'script', 'style', 'noscript', 'svg'}
+_SKIP_CLASS_TOKENS = ('comment', 'comments', 'sidebar', 'breadcrumb', 'pagination', 'pager', 'nav', 'navbar', 'footer', 'toc')
+
+
+def _clean_node_text(node: _Node, *, skip_containers: bool = False) -> str:
+    if node.tag in _GUIDE_SKIP_NODES:
+        return ''
+    if skip_containers:
+        classes = set(node.attrs.get('class', '').lower().split())
+        ident = node.attrs.get('id', '').lower()
+        if classes.intersection(_SKIP_CLASS_TOKENS) or any(tok in ident for tok in ('comment', 'sidebar', 'footer')):
+            return ''
+    parts: list[str] = []
+    for child in node.children:
+        if isinstance(child, str):
+            parts.append(child)
+        else:
+            sub = _clean_node_text(child, skip_containers=skip_containers)
+            if not sub:
+                continue
+            if child.tag in ('p', 'div', 'br', 'li', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre'):
+                prefix = '• ' if child.tag == 'li' else ''
+                parts.append('\n' + prefix + sub)
+            elif child.tag in ('td', 'th'):
+                parts.append(sub + ' | ')
+            else:
+                parts.append(sub)
+    return ''.join(parts)
+
+
+def _find_by_classes(root: _Node, class_names: tuple[str, ...]) -> _Node | None:
+    wanted = set(class_names)
+    for node in root.all():
+        classes = set(node.attrs.get('class', '').split())
+        if classes.intersection(wanted):
+            return node
+    return None
+
+
+def _find_by_id(root: _Node, ids: tuple[str, ...]) -> _Node | None:
+    wanted = set(ids)
+    for node in root.all():
+        if node.attrs.get('id') in wanted:
+            return node
+    return None
+
+
+def parse_guides(html: str) -> list[GuideItem]:
+    """Extract guide/topic links from a 2DFan subject or topics page."""
+    root = _tree(html)
+    containers: list[_Node] = []
+    for cls in ('topic-card', 'topic-item', 'subject-topic-item', 'article-card', 'topic-row'):
+        containers.extend(root.all(cls))
+
+    items_by_id: dict[int, tuple[int, GuideItem]] = {}
+
+    def consider(ident: int, title: str, kind: str, author: str, excerpt: str, order: int) -> None:
+        title = ' '.join(title.split())
+        if not title or title.isdigit() or title in ('评论', '有', '查看', '更多', '编辑', '回复'):
+            return
+        low = (kind + ' ' + title).casefold()
+        score = 2 if ('攻略' in kind or '攻略' in title) else (1 if any(k in low for k in _GUIDE_KEYWORDS) else 0)
+        cand = GuideItem(
+            id=ident,
+            title=title,
+            kind=kind,
+            author=author,
+            excerpt=excerpt,
+            url=topic_url(ident),
+        )
+        prev = items_by_id.get(ident)
+        if prev is None or score > prev[0] or (score == prev[0] and len(title) > len(prev[1].title)):
+            items_by_id[ident] = (score, cand)
+
+    seq = 0
+    for box in containers:
+        anchor = None
+        for cls in ('topic-card-title', 'topic-title', 'article-title'):
+            cand_box = box.first(cls)
+            if cand_box.tag:
+                a = cand_box.first(tag='a')
+                if _topic_id_from_href(a.attrs.get('href', '')) is not None:
+                    anchor = a
+                    break
+        if anchor is None:
+            for a in box.all(tag='a'):
+                if _topic_id_from_href(a.attrs.get('href', '')) is not None:
+                    txt = _flat(a)
+                    if txt and not txt.isdigit():
+                        anchor = a
+                        break
+        if anchor is None:
+            continue
+        ident = _topic_id_from_href(anchor.attrs.get('href', ''))
+        if ident is None:
+            continue
+        kind = _flat(box.first('topic-kind')) or _flat(box.first('topic-card-kind')) or _flat(box.first('badge'))
+        author = _flat(box.first('topic-author')) or _flat(box.first('topic-card-author'))
+        excerpt = _flat(box.first('topic-excerpt')) or _flat(box.first('topic-card-excerpt'))
+        consider(ident, _flat(anchor), kind, author, excerpt, seq)
+        seq += 1
+
+    # Fallback: scan topic anchors anywhere in main body (e.g. subject summary / table rows).
+    main = _find_by_classes(root, ('nexus-main', 'subject-topics', 'topic-list')) or root.first(tag='main')
+    scan_root = main if main.tag else root
+    for a in scan_root.all(tag='a'):
+        href = a.attrs.get('href', '')
+        if '#' in href and 'comments' in href:
+            continue
+        ident = _topic_id_from_href(href)
+        if ident is None:
+            continue
+        title = _flat(a)
+        if title in ('有', '攻略') and ident not in items_by_id:
+            # Subject search/summary buttons may say "有" or "攻略" for /topics/<id>.
+            title = f'2DFan 主题 {ident}' if title == '有' else f'2DFan 攻略 {ident}'
+        consider(ident, title, '攻略' if '攻略' in title else '', '', '', seq)
+        seq += 1
+
+    ranked = sorted(items_by_id.values(), key=lambda pair: -pair[0])
+    return [item for _, item in ranked]
+
+
+def parse_topic(html: str, topic_id: int = 0) -> GuideContent:
+    """Extract clean walkthrough text and pagination links from a 2DFan topic page."""
+    root = _tree(html)
+    title = ''
+    for cls in ('topic-title', 'article-title', 'nexus-page-title'):
+        cand = _flat(root.first(cls))
+        if cand:
+            title = cand
+            break
+    if not title:
+        title = _flat(root.first(tag='h1'))
+    if not title:
+        raw_t = _flat(root.first(tag='title'))
+        title = re.sub(r'\s*[_|-]\s*2DFan.*$', '', raw_t, flags=re.I).strip()
+
+    body = (
+        _find_by_classes(root, ('topic-content', 'topic-body', 'article-content', 'post-content', 'markdown-body', 'nexus-prose'))
+        or _find_by_id(root, ('topic-content', 'topic-body', 'article-content'))
+        or root.first(tag='article')
+    )
+    if not body.tag:
+        body = root.first(tag='main')
+    if not body.tag:
+        body = root.first(tag='body')
+    if not body.tag:
+        body = root
+
+    raw_text = _clean_node_text(body, skip_containers=True)
+    lines = [' '.join(line.split()) if not line.startswith('• ') else '• ' + ' '.join(line[2:].split())
+             for line in raw_text.splitlines()]
+    cleaned_lines: list[str] = []
+    blank = 0
+    for line in lines:
+        if not line:
+            blank += 1
+            if blank <= 1 and cleaned_lines:
+                cleaned_lines.append('')
+        else:
+            blank = 0
+            cleaned_lines.append(line)
+    text = '\n'.join(cleaned_lines).strip()
+
+    page_urls: list[str] = []
+    next_url: str | None = None
+    for a in root.all(tag='a'):
+        href = (a.attrs.get('href') or '').strip()
+        if not href:
+            continue
+        full = urljoin(BASE, href)
+        parts = urlsplit(full)
+        if parts.scheme not in ('http', 'https'):
+            continue
+        if topic_id and parts.path == f'/topics/{topic_id}' and 'page=' in parts.query:
+            if full not in page_urls:
+                page_urls.append(full)
+        elif not topic_id and re.fullmatch(r'/topics/\d+', parts.path) and 'page=' in parts.query:
+            if full not in page_urls:
+                page_urls.append(full)
+        rel = a.attrs.get('rel', '').lower()
+        label = _flat(a)
+        if next_url is None and ('next' in rel or label in ('下一页', '下一頁', 'Next', '›', '»')):
+            if re.fullmatch(r'/topics/\d+', parts.path):
+                next_url = full
+
+    return GuideContent(
+        id=topic_id,
+        title=title,
+        text=text,
+        page_urls=tuple(page_urls),
+        next_page_url=next_url,
+    )
 
 
 def parse_search(html: str) -> list[Subject]:

@@ -7,7 +7,8 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTable
     QDateEdit, QSpinBox)
 
 from galpanel2.core import play, repository as repo
-from .theme import font, asset
+from .theme import font
+from .mascot import shiori
 from .widgets import Paper, Button, Adv, rounded
 from .library import local_played_date
 
@@ -62,6 +63,28 @@ class DayChart(QWidget):
         self.empty = True
         self.setMinimumHeight(180)
         self.setMouseTracking(True)
+        self.mascot = QLabel(self)
+        self.mascot.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.mascot.hide()
+
+    def refresh_mascot(self):
+        if self.empty and self.owner.show_mascot:
+            pixmap = shiori(self.owner.theme.name, "think", "mid")
+            if not pixmap.isNull():
+                scaled = pixmap.scaledToHeight(130, Qt.TransformationMode.SmoothTransformation)
+                self.mascot.setPixmap(scaled)
+                self.mascot.setFixedSize(scaled.size())
+                self._place_mascot()
+                self.mascot.show()
+                return
+        self.mascot.hide()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place_mascot()
+
+    def _place_mascot(self):
+        self.mascot.move((self.width() - self.mascot.width()) // 2, 20)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -92,9 +115,6 @@ class DayChart(QWidget):
                 p.setFont(font("mono", 10))
                 p.setPen(t.color("sub"))
                 p.drawText(QRectF(16+i*width-10, base+6, 60, 22), Qt.AlignmentFlag.AlignLeft, d.day[5:])
-        if self.empty and self.owner.show_mascot:
-            pix = asset("shiori/s2-chibi.png").scaledToHeight(130, Qt.TransformationMode.SmoothTransformation)
-            p.drawPixmap((self.width()-pix.width())//2, 20, pix)
 
     def mouseMoveEvent(self, event):
         if self.days:
@@ -283,6 +303,7 @@ class RecordPage(Paper):
         self.cards["last"].setText(names[last.work_id]+"\n"+local_played_date(last) if last else "—")
         self.chart.days = data["days"]
         self.chart.empty = not data["sessions"] and not total and not last
+        self.chart.refresh_mascot()
         self.chart.update()
         rank = sorted((p for p in times.values() if p.total_seconds>0),key=lambda p:(-p.total_seconds,p.work_id))[:20]
         self.rank_ids = [p.work_id for p in rank]

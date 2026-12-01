@@ -109,7 +109,7 @@ def test_capture_pipeline_paths_and_screens(tmp_path, monkeypatch):
 
     monkeypatch.setattr(capture.subprocess, 'run', fake_run)
     capture.capture(tmp_path, tmp_path / 'shots')
-    assert calls == ['library.png', 'detail.png', 'filter.png', 'find.png', 'tidy.png',
+    assert calls == ['home.png', 'library.png', 'detail.png', 'filter.png', 'find.png', 'tidy.png',
                      'title.png', 'library-day.png', 'library-night.png']
 
 

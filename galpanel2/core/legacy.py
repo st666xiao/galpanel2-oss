@@ -226,11 +226,15 @@ def _verify(snapshot, lib, cancel=None, cover_directory=None):
 def import_legacy(db_path: str, target_path: str, *, cancel=None) -> ImportReport:
     target = validate_target(target_path)
     covers = target + ".covers"
+    motion = target + ".motion"
     def ensure_target_free():
         if os.path.lexists(target):
             raise TargetExists("目标已存在，请换一个保存位置")
         if os.path.lexists(covers):
             raise TargetExists(f"{covers} 已存在，但库文件不在；这可能是上次没完成的导入留下的。"
+                               "请换一个保存位置，或自己确认后移走这个目录。")
+        if os.path.lexists(motion):
+            raise TargetExists(f"{motion} 已存在，但库文件不在；这可能是上次没完成的导入留下的。"
                                "请换一个保存位置，或自己确认后移走这个目录。")
     ensure_target_free()
     lock = _WriterLock(target)

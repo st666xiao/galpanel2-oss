@@ -1,16 +1,29 @@
 """Explicit metadata confirmation; network jobs never own a database connection."""
 from dataclasses import replace
 import html
+import os
 
+import shiboken6
 from PySide6.QtCore import Qt, QEvent, QPoint, QPointF, QSize, QRectF, QTimer
 from PySide6.QtGui import QPainter, QPen, QPixmap, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QComboBox,
     QListView, QListWidget, QListWidgetItem, QPushButton, QMenu, QStyledItemDelegate, QStyle, QCheckBox, QFormLayout,
-    QTableWidget, QTableWidgetItem, QHeaderView, QScrollArea, QMessageBox, QDialog)
+    QTableWidget, QTableWidgetItem, QHeaderView, QScrollArea, QMessageBox, QDialog, QSpinBox, QFileDialog)
 
-from galpanel2.core import batch as BT, binding as B, meta as M, records as R, sites as S, repository as repo
-from galpanel2.core import storage as ST
+from galpanel2.core import (
+    batch as BT,
+    binding as B,
+    discover_cache as DC,
+    meta as M,
+    recommend as REC,
+    records as R,
+    repository as repo,
+    sites as S,
+    storage as ST,
+)
 from galpanel2.core.domain import WriteConflict, DuplicateLink, Cancelled
+from galpanel2.launch.companion import CompanionManager, TranslatorConfig
+from .settings import normalize_translator
 from .metadialogs import MetaDialog
 from .widgets import Button, Header, HeaderIconButton, rounded
 from .frame import icon_pen
@@ -968,25 +981,122 @@ class TagMappingDialog(MetaDialog):
 class SettingsDialog(MetaDialog):
     def __init__(self, owner):
         super().__init__(owner)
-        self.setWindowTitle('設定 CONFIG'); self.resize(530,520)
-        self.layout_box.addWidget(heading('设置','CONFIG'))
+        self.setWindowTitle('設定 CONFIG'); self.resize(600, 720)
+        self._initial_proxy = S.read_proxy_config()
+
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setStyleSheet('QScrollArea {background:transparent;}')
+        content = QWidget()
+        body = QVBoxLayout(content)
+        body.setContentsMargins(0, 0, 8, 0)
+        body.setSpacing(10)
+
+        body.addWidget(heading('设置','CONFIG'))
         self.theme=QComboBox()
-        for label,name in (('余晖 / MEDIA','media'),('日 / DAY','day'),('夜 / NIGHT','night')):self.theme.addItem(label,name)
+        for label,name in (('夜樱 / SAKURA','sakura'),('余晖 / MEDIA','media'),('日 / DAY','day'),('夜 / NIGHT','night')):self.theme.addItem(label,name)
         self.theme.setCurrentIndex(max(0,self.theme.findData(owner.theme.name)))
+        self.show_launch=QCheckBox('启动时显示启动画面')
+        self.show_launch.setObjectName('settingsShowLaunch')
+        self.show_launch.setChecked(owner.settings.data.get('show_launch', True) is not False)
+        self.motion_posters=QCheckBox('动态海报（启动画面和首页大图）')
+        self.motion_posters.setObjectName('settingsMotionPosters')
+        self.motion_posters.setChecked(owner.settings.data.get('motion_posters', True) is not False)
+        self.page_buttons=QCheckBox('翻页按钮（触屏、远程操作时点按翻页）')
+        self.page_buttons.setObjectName('settingsPageButtons')
+        self.page_buttons.setChecked(owner.settings.data.get('page_buttons', True) is not False)
         self.mascot=QCheckBox('显示栞');self.mascot.setChecked(owner.show_mascot)
         self.native_frame=QCheckBox('使用系统标题栏（重启后生效）')
         self.native_frame.setChecked(owner.settings.data['native_frame'] is True)
         self.cold_root=QLineEdit(owner.settings.data.get('cold_root') or ST.DEFAULT_COLD_ROOT)
         self.cold_root.setPlaceholderText(ST.DEFAULT_COLD_ROOT)
-        self.layout_box.addWidget(self.theme); self.layout_box.addWidget(self.mascot)
-        self.layout_box.addWidget(self.native_frame)
+        body.addWidget(self.theme); body.addWidget(self.show_launch); body.addWidget(self.motion_posters); body.addWidget(self.page_buttons); body.addWidget(self.mascot)
+        body.addWidget(self.native_frame)
         cold_label=QLabel('冷藏位置')
         cold_label.setFont(font('body',11))
-        self.layout_box.addWidget(cold_label)
-        self.layout_box.addWidget(self.cold_root)
-        self.layout_box.addWidget(Button(owner,'两库只读对比',owner.open_compare))
-        self.layout_box.addWidget(heading('联网资料','METADATA'))
-        form=QFormLayout(); form.setHorizontalSpacing(12); form.setVerticalSpacing(12)
+        body.addWidget(cold_label)
+        body.addWidget(self.cold_root)
+        body.addWidget(Button(owner,'两库只读对比',owner.open_compare))
+
+        body.addWidget(heading('翻译伴侣','TRANSLATOR'))
+        tr = normalize_translator(owner.settings.data.get('translator'))
+        self.translator_enabled = QCheckBox('启用全局翻译伴侣联动')
+        self.translator_enabled.setObjectName('settingsTranslatorEnabled')
+        self.translator_enabled.setChecked(tr['enabled'])
+        body.addWidget(self.translator_enabled)
+
+        tr_form = QFormLayout(); tr_form.setHorizontalSpacing(12); tr_form.setVerticalSpacing(8)
+        self.translator_tool = QComboBox()
+        self.translator_tool.setObjectName('settingsTranslatorTool')
+        self.translator_tool.addItem('LunaTranslator', 'luna')
+        self.translator_tool.addItem('通用外部翻译器', 'custom')
+        self.translator_tool.setCurrentIndex(max(0, self.translator_tool.findData(tr['tool'])))
+        tr_form.addRow('主力工具', self.translator_tool)
+
+        exe_row = QHBoxLayout(); exe_row.setSpacing(8)
+        self.translator_exe = QLineEdit(tr['exe_path'])
+        self.translator_exe.setObjectName('settingsTranslatorExe')
+        self.translator_exe.setPlaceholderText(r'例如 D:\Tools\LunaTranslator\LunaTranslator.exe')
+        self.translator_exe.setMaxLength(1000)
+        exe_row.addWidget(self.translator_exe, 1)
+        exe_row.addWidget(Button(owner, '选择…', self.choose_translator_exe))
+        tr_form.addRow('程序路径', exe_row)
+
+        self.translator_args = QLineEdit(tr['args'])
+        self.translator_args.setObjectName('settingsTranslatorArgs')
+        self.translator_args.setPlaceholderText('可选启动参数')
+        self.translator_args.setMaxLength(1000)
+        tr_form.addRow('启动参数', self.translator_args)
+        self.translator_args_hint = hint(owner, 'LunaTranslator 留空即可。其他工具可用占位符：{pid}（游戏进程号）、{exe}（游戏主程序）、{exe_dir}（游戏目录）')
+        tr_form.addRow('', self.translator_args_hint)
+
+        api_row = QHBoxLayout(); api_row.setSpacing(8)
+        self.translator_api_check = QCheckBox('启用本地 API 端口探活（127.0.0.1）')
+        self.translator_api_check.setObjectName('settingsTranslatorApiCheck')
+        self.translator_api_check.setChecked(tr['api_check'])
+        self.translator_api_port = QSpinBox()
+        self.translator_api_port.setObjectName('settingsTranslatorApiPort')
+        self.translator_api_port.setRange(1, 65535)
+        self.translator_api_port.setValue(tr['api_port'])
+        api_row.addWidget(self.translator_api_check)
+        api_row.addWidget(self.translator_api_port)
+        api_row.addStretch(1)
+        tr_form.addRow('API 端口', api_row)
+        body.addLayout(tr_form)
+
+        self.translator_auto_launch = QCheckBox('启动已开启翻译的作品时自动拉起/复用伴侣')
+        self.translator_auto_launch.setObjectName('settingsTranslatorAutoLaunch')
+        self.translator_auto_launch.setChecked(tr['auto_launch'])
+        body.addWidget(self.translator_auto_launch)
+
+        self.translator_uac = QCheckBox('需要管理员权限时允许弹出系统 UAC 授权框')
+        self.translator_uac.setObjectName('settingsTranslatorUac')
+        self.translator_uac.setChecked(tr['allow_uac_prompt'])
+        body.addWidget(self.translator_uac)
+
+        self.translator_close_with_game = QCheckBox('游戏退出时一起关闭翻译伴侣（只关本程序这次拉起的那一个）')
+        self.translator_close_with_game.setObjectName('settingsTranslatorCloseWithGame')
+        self.translator_close_with_game.setChecked(tr['close_with_game'])
+        body.addWidget(self.translator_close_with_game)
+
+        self.translator_luna_register = QCheckBox('LunaTranslator：开游戏前自动把本作加进它的游戏列表，让它自己挂上')
+        self.translator_luna_register.setObjectName('settingsTranslatorLunaRegister')
+        self.translator_luna_register.setChecked(tr['luna_register'])
+        body.addWidget(self.translator_luna_register)
+
+        trow = QHBoxLayout(); trow.setSpacing(8)
+        self.translator_test_button = Button(owner, '检查状态', self.check_translator)
+        self.translator_test_button.setObjectName('settingsTranslatorCheck')
+        self.translator_status = hint(owner, '未检查')
+        self.translator_status.setObjectName('settingsTranslatorStatus')
+        trow.addWidget(self.translator_test_button)
+        trow.addWidget(self.translator_status, 1)
+        body.addLayout(trow)
+        body.addWidget(hint(owner, '仅保存于本机 settings.json，不写入 .galdb；未勾选随游戏关闭时，游戏或面板退出不会关闭翻译器。'))
+
+        body.addWidget(heading('联网资料','METADATA'))
+        form=QFormLayout(); form.setHorizontalSpacing(12); form.setVerticalSpacing(10)
         holder=QWidget(); box=QVBoxLayout(holder); box.setContentsMargins(0,0,0,0)
         row=QHBoxLayout(); self.token_input=QLineEdit(); self.token_input.setEchoMode(QLineEdit.EchoMode.Password)
         self.token_state=QLabel('已保存' if S.read_token() else '未填')
@@ -996,9 +1106,226 @@ class SettingsDialog(MetaDialog):
         form.addRow('Bangumi',holder)
         form.addRow('VNDB',hint(owner,'标签只取评分 ≥ 1.5、不剧透的'))
         form.addRow('DLsite',hint(owner,'每秒最多 1 次请求'))
-        self.layout_box.addLayout(form);self.layout_box.addWidget(self.message);self.layout_box.addStretch()
+        body.addLayout(form)
+
+        body.addWidget(heading('代理与离线缓存','DISCOVER & PROXY'))
+        pform=QFormLayout(); pform.setHorizontalSpacing(12); pform.setVerticalSpacing(8)
+        self.proxy_mode=QComboBox()
+        self.proxy_mode.setObjectName('settingsProxyMode')
+        for label,mode in (('跟随系统代理','system'),('手动 HTTP 代理','manual'),('直连（不用代理）','direct')):
+            self.proxy_mode.addItem(label,mode)
+        self.proxy_mode.setCurrentIndex(max(0,self.proxy_mode.findData(self._initial_proxy[0])))
+        self.proxy_mode.currentIndexChanged.connect(self._sync_proxy_fields)
+        self.proxy_url=QLineEdit(self._initial_proxy[1])
+        self.proxy_url.setObjectName('settingsProxyUrl')
+        self.proxy_url.setPlaceholderText('http://127.0.0.1:7890')
+        prow=QHBoxLayout(); prow.setSpacing(8)
+        prow.addWidget(self.proxy_mode)
+        prow.addWidget(self.proxy_url,1)
+        self.probe_button=Button(owner,'测试连通性',self._probe_sites)
+        self.probe_button.setObjectName('settingsProbeBtn')
+        prow.addWidget(self.probe_button)
+        pform.addRow('网络代理',prow)
+        self.probe_result=hint(owner,'')
+        self.probe_result.setObjectName('settingsProbeResult')
+        self.probe_result.hide()
+        pform.addRow('',self.probe_result)
+
+        cholder=QWidget(); cbox=QVBoxLayout(cholder); cbox.setContentsMargins(0,0,0,0); cbox.setSpacing(6)
+        self.cache_stats_label=hint(owner,'')
+        self.cache_stats_label.setObjectName('settingsCacheStats')
+        cbox.addWidget(self.cache_stats_label)
+        crow=QHBoxLayout(); crow.setSpacing(8)
+        self.clear_thumbs_button=Button(owner,'清理缩略图',self._clear_thumbs)
+        self.clear_thumbs_button.setObjectName('settingsClearThumbs')
+        self.clear_cache_button=Button(owner,'清空站外缓存',self._clear_cache)
+        self.clear_cache_button.setObjectName('settingsClearCache')
+        self.open_sync_button=Button(owner,'同步推荐与新作…',self._open_sync)
+        self.open_sync_button.setObjectName('settingsOpenSync')
+        crow.addWidget(self.clear_thumbs_button)
+        crow.addWidget(self.clear_cache_button)
+        crow.addWidget(self.open_sync_button)
+        crow.addStretch(1)
+        cbox.addLayout(crow)
+        pform.addRow('离线缓存',cholder)
+        body.addLayout(pform)
+        body.addStretch()
+
+        scroll.setWidget(content)
+        self.layout_box.addWidget(scroll, 1)
+        self.layout_box.addWidget(self.message)
         row=QHBoxLayout();row.addStretch();row.addWidget(Button(owner,'取消',self.reject));row.addWidget(Button(owner,'保存',self.save,primary=True))
         self.layout_box.addLayout(row)
+        self._sync_proxy_fields()
+        self._refresh_cache_stats()
+
+    def _sync_proxy_fields(self):
+        self.proxy_url.setEnabled(self.proxy_mode.currentData()=='manual')
+
+    def _refresh_cache_stats(self, stats=None):
+        lib=self.owner.lib
+        if lib is None:
+            self.cache_stats_label.setText('打开库后可管理站外推荐缓存')
+            for b in (self.clear_thumbs_button, self.clear_cache_button, self.open_sync_button):
+                b.setEnabled(False)
+            return
+        if stats is None:
+            snap=getattr(self.owner.library_page, 'discover', None)
+            stats=getattr(snap, 'cache_stats', None)
+        if stats is None:
+            self.cache_stats_label.setText('尚未生成站外缓存')
+            count=thumbs=0
+            mb=0.0
+        else:
+            count=stats.item_count
+            thumbs=stats.thumb_count
+            mb=stats.thumb_bytes/(1024*1024)
+            self.cache_stats_label.setText(f'已缓存 {count} 部站外作品 · 缩略图 {thumbs} 张（{mb:.1f} MB）')
+        writable=not lib.readonly
+        has_files=os.path.exists(DC.cache_db_path(lib.path)) or os.path.exists(DC.thumbs_dir(lib.path))
+        self.clear_thumbs_button.setEnabled(writable and thumbs>0)
+        self.clear_cache_button.setEnabled(writable and (has_files or bool(count or thumbs)))
+        self.open_sync_button.setEnabled(writable)
+
+    def _probe_sites(self):
+        mode=self.proxy_mode.currentData()
+        raw_url=self.proxy_url.text()
+        try:
+            clean_url=S.validate_proxy_url(raw_url)
+            if mode=='manual' and not clean_url:
+                raise ValueError('手动代理模式必须填写代理地址，例如 http://127.0.0.1:7890')
+        except ValueError as err:
+            self.probe_result.setText(str(err))
+            self.probe_result.show()
+            return
+        self.probe_button.setEnabled(False)
+        self.probe_result.setText('正在测试站外连通性…')
+        self.probe_result.show()
+        token=S.read_token()
+        import os
+        fake=os.environ.get('GALPANEL2_FAKE_SITES')
+        def task(cancel):
+            transport=S.FileTransport(fake) if fake else S.UrllibTransport(mode, clean_url)
+            client=S.SiteClient(transport, token=token, cancel=cancel)
+            return client.probe_sites()
+        def done(res):
+            if not self.isVisible():
+                return
+            self.probe_button.setEnabled(True)
+            parts=[]
+            for site in ('vndb','dlsite','f95','bangumi'):
+                r=res.get(site)
+                if not r:
+                    continue
+                name=R.SITE_LABEL[site]
+                parts.append(f"{name} ✓ {r['ms']}ms" if r['ok'] else f"{name} ✗")
+            self.probe_result.setText(' · '.join(parts) or '没有返回结果')
+        def failed(err):
+            if not self.isVisible():
+                return
+            self.probe_button.setEnabled(True)
+            self.probe_result.setText(str(err))
+        self.owner.run_net('测试站点连通性', task, done, failed)
+
+    def _clear_thumbs(self):
+        lib=self.owner.lib
+        if not lib or lib.readonly or self.owner.busy or self.owner.screenshot_mode:
+            return
+        if QMessageBox.question(self,'清理缩略图','确定删掉本地下载的站外缩略图缓存吗？作品目录记录会保留。')!=QMessageBox.StandardButton.Yes:
+            return
+        inputs=self.owner._discover_inputs() if hasattr(self.owner, '_discover_inputs') else None
+        def task(cancel):
+            cache=DC.DiscoverCache(lib.path, lib.uuid, readonly=False)
+            removed=cache.clear_thumbs()
+            snap=REC.load_discover_snapshot(lib)
+            idx=REC.build_rec_index(*inputs, snap) if inputs is not None else None
+            return removed, cache.stats(), snap, idx
+        def done(res):
+            removed, stats, snap, idx=res
+            if hasattr(self.owner, 'thumb_cache'):
+                self.owner.thumb_cache.clear()
+            self.owner.apply_discover_snapshot(snap, idx)
+            self._refresh_cache_stats(stats)
+            self.message.setText(f'已清理 {removed} 张站外缩略图')
+        self.owner.run_job('清理站外缩略图', task, done, lambda e: self.message.setText(str(e)), cancellable=False)
+
+    def _clear_cache(self):
+        lib=self.owner.lib
+        if not lib or lib.readonly or self.owner.busy or self.owner.screenshot_mode:
+            return
+        if QMessageBox.question(self,'清空站外缓存','确定清空所有站外推荐与新作缓存（包括缩略图）吗？本地游戏库与关注名单不受影响。')!=QMessageBox.StandardButton.Yes:
+            return
+        inputs=self.owner._discover_inputs() if hasattr(self.owner, '_discover_inputs') else None
+        def task(cancel):
+            cache=DC.DiscoverCache(lib.path, lib.uuid, readonly=False)
+            cache.clear_all()
+            snap=REC.load_discover_snapshot(lib)
+            idx=REC.build_rec_index(*inputs, snap) if inputs is not None else None
+            return cache.stats(), snap, idx
+        def done(res):
+            stats, snap, idx=res
+            if hasattr(self.owner, 'thumb_cache'):
+                self.owner.thumb_cache.clear()
+            self.owner.apply_discover_snapshot(snap, idx)
+            self._refresh_cache_stats(stats)
+            self.message.setText('已清空站外缓存')
+        self.owner.run_job('清空站外缓存', task, done, lambda e: self.message.setText(str(e)), cancellable=False)
+
+    def _open_sync(self):
+        if hasattr(self.owner, 'open_discover_sync'):
+            self.accept()
+            self.owner.open_discover_sync()
+
+    def choose_translator_exe(self):
+        start_dir = self.translator_exe.text().strip()
+        path, _ = QFileDialog.getOpenFileName(
+            self, '选择翻译伴侣可执行文件', start_dir, '可执行文件 (*.exe);;所有文件 (*)'
+        )
+        if path:
+            self.translator_exe.setText(path)
+
+    def _translator_dict(self):
+        return normalize_translator({
+            'enabled': self.translator_enabled.isChecked(),
+            'tool': self.translator_tool.currentData(),
+            'exe_path': self.translator_exe.text().strip(),
+            'args': self.translator_args.text(),
+            'auto_launch': self.translator_auto_launch.isChecked(),
+            'api_check': self.translator_api_check.isChecked(),
+            'api_port': int(self.translator_api_port.value()),
+            'allow_uac_prompt': self.translator_uac.isChecked(),
+            'close_with_game': self.translator_close_with_game.isChecked(),
+            'luna_register': self.translator_luna_register.isChecked(),
+        })
+
+    def check_translator(self):
+        cfg = TranslatorConfig.from_dict(self._translator_dict())
+        manager = getattr(self.owner, 'companion', None) or CompanionManager()
+        self.translator_test_button.setEnabled(False)
+        self.translator_status.setText('正在检查…')
+
+        def done(status):
+            if not shiboken6.isValid(self) or not shiboken6.isValid(self.translator_status):
+                return
+            self.translator_test_button.setEnabled(True)
+            self.translator_status.setText(status.summary)
+
+        def failed(error):
+            if not shiboken6.isValid(self) or not shiboken6.isValid(self.translator_status):
+                return
+            self.translator_test_button.setEnabled(True)
+            self.translator_status.setText(str(error))
+
+        if hasattr(self.owner, '_run_companion_async'):
+            self.owner._run_companion_async(lambda: manager.inspect(cfg), done, failed)
+        else:
+            self.owner.run_job(
+                '检查翻译伴侣状态',
+                lambda cancel: manager.inspect(cfg),
+                done,
+                failed,
+                cancellable=False,
+            )
 
     def clear_token(self):
         if not self.owner.screenshot_mode:S.clear_token()
@@ -1009,21 +1336,46 @@ class SettingsDialog(MetaDialog):
         clean=token.strip()
         if token and not S.valid_token(clean):
             self.message.setText('token 格式不对');return
+        exe_text = self.translator_exe.text()
+        args_text = self.translator_args.text()
+        if '\0' in exe_text or '\0' in args_text:
+            self.message.setText('翻译伴侣路径或参数包含非法字符');return
+        mode=self.proxy_mode.currentData()
+        raw_proxy=self.proxy_url.text()
+        try:
+            clean_proxy=S.validate_proxy_url(raw_proxy)
+            if mode=='manual' and not clean_proxy:
+                raise ValueError('手动代理模式必须填写代理地址，例如 http://127.0.0.1:7890')
+        except ValueError as err:
+            self.message.setText(str(err));return
         try:
             if clean and not self.owner.screenshot_mode:S.write_token(clean)
             theme=THEMES[self.theme.currentData()]
             cold_root=self.cold_root.text().strip()
             if not cold_root:
                 self.message.setText('冷藏位置不能为空');return
+            translator_data = self._translator_dict()
             if not self.owner.screenshot_mode:
                 old=dict(self.owner.settings.data)
                 self.owner.settings.data.update(theme=theme.name,show_mascot=self.mascot.isChecked(),
+                                                show_launch=self.show_launch.isChecked(),
+                                                motion_posters=self.motion_posters.isChecked(),
+                                                page_buttons=self.page_buttons.isChecked(),
                                                 native_frame=self.native_frame.isChecked(),
-                                                cold_root=cold_root)
+                                                cold_root=cold_root,
+                                                translator=translator_data)
                 try:self.owner.settings.save()
                 except OSError:
                     self.owner.settings.data=old;raise
+                if (mode, clean_proxy) != self._initial_proxy:
+                    S.write_proxy_config(mode, clean_proxy)
             self.owner.theme=theme;self.owner.show_mascot=self.mascot.isChecked();self.owner.apply_theme()
+            if hasattr(self.owner, 'launch_page'):
+                self.owner.launch_page.on_motion_setting_changed()
+            if hasattr(self.owner, 'home_page') and hasattr(self.owner.home_page, 'hero'):
+                self.owner.home_page.hero.on_motion_setting_changed()
+            if hasattr(self.owner, 'pager') and not self.owner.screenshot_mode:
+                self.owner.pager.set_enabled(self.page_buttons.isChecked())
             self.token_input.clear();self.accept()
         except OSError:
             self.message.setText('设置保存失败，请重试')

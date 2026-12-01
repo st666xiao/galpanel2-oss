@@ -54,21 +54,23 @@ def _opened(window, app, path):
 # ------------------------------------------------------------------ E2 core
 def test_default_theme_is_media(tmp_path, monkeypatch):
     monkeypatch.setenv("GALPANEL2_SETTINGS_DIR", str(tmp_path / "settings"))
-    assert Settings().data["theme"] == "media"
-    assert THEMES == {"day": THEMES["day"], "night": THEMES["night"], "media": MEDIA}
+    assert Settings().data["theme"] == "sakura"
+    assert THEMES == {"sakura": THEMES["sakura"], "day": THEMES["day"], "night": THEMES["night"], "media": MEDIA}
     assert MEDIA.name == "media" and MEDIA.roles["on_accent"] == "#14110B"
 
 
 def test_toggle_theme_cycles_media_day_night(window, app):
-    assert window.theme.name == "media"
+    assert window.theme.name == "sakura"
     names = []
-    for _ in range(3):
+    for _ in range(4):
         window.toggle_theme()
         names.append(window.theme.name)
-    assert names == ["day", "night", "media"]
+    assert names == ["media", "day", "night", "sakura"]
 
 
 def test_media_title_font_is_body_font(window, app):
+    window.theme = MEDIA
+    window.apply_theme()
     assert window.theme.name == "media"
     assert font("title", 20).family() == font("body", 20).family()
 

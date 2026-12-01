@@ -80,7 +80,7 @@ def build_shelf(tmp_path):
                                                     "size": 100}])
         ids["junk_game"], _ = _work(lib, "小文件样本", [{"path": ROOT + r"\junk\小文件样本", "kind": "folder",
                                                      "size": 100, "exe": "game.exe"}])
-        ids["clean"], _ = _work(lib, "Eternum-0.9.5-pc", [{"path": ROOT + r"\titles\box\Eternum-0.9.5-pc",
+        ids["clean"], _ = _work(lib, "Samplum-0.9.5-pc", [{"path": ROOT + r"\titles\box\Samplum-0.9.5-pc",
                                                           "kind": "folder"}])
         ids["orig"], _ = _work(lib, "现用书名", [{"path": ROOT + r"\titles\box2\现用书名", "kind": "folder"}])
         _leg(lib, ids["orig"], "original_title", "text", "旧库原名作品")
@@ -334,7 +334,7 @@ def test_tidy_link_opens_page(app, window, tmp_path):
     # lite-a header has only two tabs; on the tidy page 「整理」 is current.
     assert window.header.navTidy.selected
     assert not window.header.navLibrary.selected
-    assert set(window.header.buttons) == {"library", "tidy", "scan", "source", "record"}
+    assert set(window.header.buttons) == {"home", "library", "tidy", "scan", "source", "record"}
 
 
 def test_tidy_readonly_disables_writes(app, window, tmp_path, monkeypatch):
@@ -571,7 +571,7 @@ def test_titles_default_check_and_empty_rejected(app, window, tmp_path):
     wait(app, window)
     blob = "\n".join(notes + [window.status.message.text() or ""])
     assert "第 1 行书名是空的" in blob
-    assert _q(path, "SELECT title FROM works WHERE id=?", spec["ids"]["clean"]) == [("Eternum-0.9.5-pc",)]
+    assert _q(path, "SELECT title FROM works WHERE id=?", spec["ids"]["clean"]) == [("Samplum-0.9.5-pc",)]
     assert _q(path, "SELECT title FROM works WHERE id=?", spec["ids"]["orig"]) == [("现用书名",)]
     assert _q(path, "SELECT title FROM works WHERE id=?", spec["ids"]["parent"]) == [("v2",)]
 
@@ -919,30 +919,50 @@ def test_playing_blocks_hide_retitle_summary_and_undo(app, window, tmp_path):
     path, spec = build_shelf(tmp_path)
     notes = hear(window)
     enter(app, window, path)
-    play.start_session(window.lib, spec["ids"]["junk_hide"], None)
+    sid_other = play.start_session(window.lib, spec["ids"]["junk_game"], None)
+    goto(app, window, "NOT A GAME", "隐藏")
+    click_text(app, window, "隐藏", "补丁工具包")
+    wait(app, window)
+    assert _q(path, "SELECT hidden FROM works WHERE title=?", "补丁工具包") == [(1,)]
+    with window.lib.transaction() as c:
+        c.execute("UPDATE works SET hidden=0 WHERE id=?", (spec["ids"]["junk_hide"],))
+    play.end_session(window.lib, sid_other, 1, "exited")
+
+    sid1 = play.start_session(window.lib, spec["ids"]["junk_hide"], None)
+    window.tidy_page.reload()
+    wait(app, window)
+    notes.clear()
     goto(app, window, "NOT A GAME", "隐藏")
     click_text(app, window, "隐藏", "补丁工具包")
     wait(app, window)
     assert "正在游玩，先关掉游戏再整理" in _heard(notes, window)
     assert _q(path, "SELECT hidden FROM works WHERE title=?", "补丁工具包") == [(0,)]
+    play.end_session(window.lib, sid1, 1, "exited")
+
     notes.clear()
+    sid2 = play.start_session(window.lib, spec["ids"]["clean"], None)
     goto(app, window, "TITLES", "的书名")
     click_button(app, window, "的书名")
     wait(app, window)
     assert "正在游玩，先关掉游戏再整理" in _heard(notes, window)
-    assert _q(path, "SELECT title FROM works WHERE id=?", spec["ids"]["clean"]) == [("Eternum-0.9.5-pc",)]
+    assert _q(path, "SELECT title FROM works WHERE id=?", spec["ids"]["clean"]) == [("Samplum-0.9.5-pc",)]
+    play.end_session(window.lib, sid2, 1, "exited")
+
     notes.clear()
+    sid3 = play.start_session(window.lib, spec["ids"]["sum"], None)
     goto(app, window, "LEGACY", "用旧简介")
     click_text(app, window, "用旧简介", "待用简介")
     wait(app, window)
     assert "正在游玩，先关掉游戏再整理" in _heard(notes, window)
     assert _q(path, "SELECT summary_source FROM work_info WHERE work_id=?", spec["ids"]["sum"]) == []
+
     notes.clear()
     goto(app, window, "IGNORED", "撤销")
     click_text(app, window, "撤销", "exact-file")
     wait(app, window)
     assert "正在游玩，先关掉游戏再整理" in _heard(notes, window)
     assert _q(path, "SELECT count(*) FROM ignored_paths WHERE path LIKE ?", "%exact-file") == [(1,)]
+    play.end_session(window.lib, sid3, 1, "exited")
 
 
 def test_empty_title_names_the_current_book(app, window, tmp_path):
@@ -955,9 +975,9 @@ def test_empty_title_names_the_current_book(app, window, tmp_path):
     click_button(app, window, "的书名")
     app.processEvents()
     blob = _heard(notes, window)
-    assert "「Eternum-0.9.5-pc」的新书名是空的" in blob
+    assert "「Samplum-0.9.5-pc」的新书名是空的" in blob
     assert "第 1 行书名是空的" not in blob
-    assert _q(path, "SELECT title FROM works WHERE id=?", spec["ids"]["clean"]) == [("Eternum-0.9.5-pc",)]
+    assert _q(path, "SELECT title FROM works WHERE id=?", spec["ids"]["clean"]) == [("Samplum-0.9.5-pc",)]
 
 
 def test_merge_note_matches_merge_rules(app, window, tmp_path):
@@ -1092,7 +1112,11 @@ def test_title_edits_fit_the_font_day_and_night(app, window, tmp_path):
     enter(app, window, path)
     goto(app, window, "TITLES", "去版本号")
     _settle(app, window)
-    # Default theme is now "media"; the toggle cycles media -> day -> night.
+    # Default theme is "sakura"; the toggle cycles sakura -> media -> day -> night.
+    assert window.theme.name == "sakura"
+    _title_edits_fit(window)
+    window.toggle_theme()
+    _settle(app, window)
     assert window.theme.name == "media"
     _title_edits_fit(window)
     window.toggle_theme()

@@ -4,17 +4,21 @@ import html as html_mod
 import re
 import time
 from PySide6.QtCore import Qt, QSize, QRectF, QRect, QPointF, QAbstractListModel, QModelIndex, QTimer, QEvent
-from PySide6.QtGui import (QPainter, QPen, QLinearGradient, QBrush, QPixmap, QImage, QPainterPath, QShortcut, QKeySequence,
-                           QFontMetrics, QColor, QIcon)
-from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QComboBox, QListView,
-    QStyledItemDelegate, QAbstractItemView, QMenu, QMessageBox, QDialog, QFormLayout, QTextEdit, QCheckBox,
-    QFileDialog, QPlainTextEdit, QScrollArea, QFrame, QSizePolicy, QPushButton, QAbstractButton, QStackedWidget)
+from PySide6.QtGui import (QPainter, QPen, QLinearGradient, QRadialGradient, QBrush, QPixmap, QImage, QPainterPath,
+                           QPolygonF, QShortcut, QKeySequence, QFontMetrics, QColor, QIcon)
+from PySide6 import QtWidgets
+from PySide6.QtWidgets import (QApplication, QWidget, QLayout, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit,
+    QComboBox, QListView, QMenu, QMessageBox, QFormLayout, QTextEdit,
+    QCheckBox, QFileDialog, QPlainTextEdit, QFrame, QSizePolicy, QPushButton, QAbstractButton, QStackedWidget)
 
-from galpanel2.core import repository as repo, play, meta, binding, records, shelf, storage
+from galpanel2.core import archives, repository as repo, play, meta, binding, records, routes, shelf, storage, recommend, translation
 from galpanel2.core.domain import WriteConflict, DuplicateName
 from .theme import asset, font
+from .mascot import MascotSprite
 from .widgets import Paper, Button, rounded
 from .metawidgets import MetaButton, MetaPopover, RoundedPanel, MetaChip, FlowLayout, TokenInput, clear_layout
+from .discover_widgets import DetailDiscoverSection
+from .route_widgets import DetailRouteSection
 
 
 def local_played_date(pt):
@@ -40,14 +44,18 @@ def recent(added_at):
         return False
 
 
-FILTERS = ("全部", "最近", "待整理", "压缩包", "不可访问", "隐藏")
+FILTERS = ("全部", "最近", "待整理", "不可访问", "隐藏")
 SEGMENTS = ("全部", "未绑定", "最近玩")
-STATE_CHIPS = (("压缩包", "压缩包"), ("不可访问", "不可访问"), ("待整理", "待整理"),
+STATE_CHIPS = (("不可访问", "不可访问"), ("待整理", "待整理"),
                ("最近加入", "最近"), ("隐藏", "隐藏"))
 
 
 def matches_filter(w, name, metas=None, links=None):
     """Legacy filters plus the two new segments (old call signatures are intact)."""
+    if name == "压缩包":
+        return not w.hidden and is_packed_only(w)
+    if is_packed_only(w):
+        return False
     if name == "隐藏":
         return w.hidden
     if w.hidden:
@@ -58,7 +66,7 @@ def matches_filter(w, name, metas=None, links=None):
         return False
     pending = not w.has_cover or (not metas.get(w.id, meta.WorkMeta(w.id, (), ())).brand_ids if metas is not None else not w.developer)
     return {"全部": True, "最近": recent(w.added_at), "待整理": pending,
-            "压缩包": is_packed_only(w), "不可访问": w.availability == "missing"}[name]
+            "不可访问": w.availability == "missing"}[name]
 
 
 def filter_counts(works, metas=None):
@@ -81,7 +89,7 @@ def _played_recently(pt, today=None):
 def segment_counts(works, links=None, playtimes=None):
     links = links or {}
     playtimes = playtimes or {}
-    visible = [w for w in works if not w.hidden]
+    visible = [w for w in works if not w.hidden and not is_packed_only(w)]
     return {"全部": len(visible),
             "未绑定": sum(not links.get(w.id) for w in visible),
             "最近玩": sum(_played_recently(playtimes.get(w.id)) for w in visible)}
@@ -99,10 +107,31 @@ def load_projection(lib, cancel=None):
             image = QImage(detail.cover_path)
             if not image.isNull():
                 images[w.id] = image.scaled(460, 670, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-    return (works, details, images, repo.list_sources(lib), play.list_playtimes(lib),
-            meta.list_work_meta(lib), meta.list_brands(lib), meta.list_tags(lib), meta.list_tag_groups(lib),
-            meta.developer_texts(lib), binding.list_titles(lib), binding.list_links(lib),
-            {w.id:binding.get_info(lib,w.id) for w in works}, shelf.list_shelf(lib))
+    sources = repo.list_sources(lib)
+    playtimes = play.list_playtimes(lib)
+    metas = meta.list_work_meta(lib)
+    brands = meta.list_brands(lib)
+    tags = meta.list_tags(lib)
+    tag_groups = meta.list_tag_groups(lib)
+    dev_texts = meta.developer_texts(lib)
+    titles = binding.list_titles(lib)
+    links = binding.list_links(lib)
+    infos = {w.id: binding.get_info(lib, w.id) for w in works}
+    shelves = shelf.list_shelf(lib)
+    discover_snap = recommend.load_discover_snapshot(lib)
+    routes_map = routes.list_routes(lib)
+    copy_storage = storage.list_storage(lib)
+    copy_translations = translation.list_copy_translations(lib)
+    locations = storage.work_locations(lib)
+    rec_index = recommend.build_rec_index(works, metas, brands, tags, infos, links, discover_snap)
+    copy_archives = {r.copy_id: r for r in archives.list_archives(lib)}
+    return (works, details, images, sources, playtimes,
+            metas, brands, tags, tag_groups,
+            dev_texts, titles, links,
+            infos, shelves,
+            discover_snap, routes_map,
+            copy_storage, copy_translations, locations,
+            rec_index, copy_archives)
 
 
 def draw_image(p, rect, pix, radius=8):
@@ -234,29 +263,68 @@ def ambient_color(image: QImage):
     return QColor(tiny.pixelColor(0, 0))
 
 
-def draw_poster(p, rect, pix, radius=10):
-    """Draw a cover using the cover/contain rule shared by cards and the hero."""
+def make_blurred_pixmap(pix: QPixmap, target_w: int, target_h: int, down_w: int = 30, down_h: int = 44) -> QPixmap:
+    """Fast two-pass downscale/upscale Gaussian-like blur cached on CoverCache."""
+    if pix is None or pix.isNull() or target_w <= 0 or target_h <= 0:
+        return QPixmap()
+    small = pix.scaled(max(1, down_w), max(1, down_h),
+                       Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                       Qt.TransformationMode.SmoothTransformation)
+    out = QPixmap(target_w, target_h)
+    out.fill(Qt.GlobalColor.black)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    ratio = max(target_w / max(1, small.width()), target_h / max(1, small.height()))
+    w, h = small.width() * ratio, small.height() * ratio
+    p.drawPixmap(QRectF((target_w - w) / 2, (target_h - h) / 2, w, h), small, QRectF(small.rect()))
+    p.end()
+    return out
+
+
+def draw_poster(p, rect, pix, radius=10, blurred=None, aspect_mode="portrait"):
+    """Draw a cover using cover-fill or blurred-mat + vignette framing."""
     if pix.isNull():
         return
     p.save()
     clip = QPainterPath()
     clip.addRoundedRect(rect, radius, radius)
     p.setClipPath(clip)
-    mode = poster_mode(pix.width(), pix.height())
-    if mode == "cover":
+    if aspect_mode == "wide":
+        use_cover = (pix.width() / max(1, pix.height())) >= 1.2
+    else:
+        use_cover = poster_mode(pix.width(), pix.height()) == "cover"
+    if use_cover:
         ratio = max(rect.width() / pix.width(), rect.height() / pix.height())
         w, h = pix.width() * ratio, pix.height() * ratio
         p.drawPixmap(QRectF(rect.center().x() - w / 2, rect.center().y() - h / 2, w, h), pix, QRectF(pix.rect()))
     else:
-        # A dimmed, blurred-looking copy fills the frame behind the full image.
-        ratio = max(rect.width() / pix.width(), rect.height() / pix.height())
-        w, h = pix.width() * ratio, pix.height() * ratio
-        p.drawPixmap(QRectF(rect.center().x() - w / 2, rect.center().y() - h / 2, w, h), pix, QRectF(pix.rect()))
-        p.fillRect(QRectF(rect), QColor(0, 0, 0, 89))  # ~0.35 opacity over black
-        scaled = pix.scaled(int(rect.width()), int(rect.height()), Qt.AspectRatioMode.KeepAspectRatio,
+        bg = blurred if (blurred is not None and not blurred.isNull()) else make_blurred_pixmap(
+            pix, max(1, int(rect.width())), max(1, int(rect.height())), 28, 42)
+        if not bg.isNull():
+            ratio = max(rect.width() / bg.width(), rect.height() / bg.height())
+            bw, bh = bg.width() * ratio, bg.height() * ratio
+            p.drawPixmap(QRectF(rect.center().x() - bw / 2, rect.center().y() - bh / 2, bw, bh), bg, QRectF(bg.rect()))
+        vig = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        vig.setColorAt(0.0, QColor(10, 9, 14, 155))
+        vig.setColorAt(0.32, QColor(10, 9, 14, 62))
+        vig.setColorAt(0.68, QColor(10, 9, 14, 62))
+        vig.setColorAt(1.0, QColor(10, 9, 14, 175))
+        p.fillRect(QRectF(rect), QBrush(vig))
+        inner = rect.adjusted(3, 3, -3, -3)
+        scaled = pix.scaled(max(1, int(inner.width())), max(1, int(inner.height())),
+                            Qt.AspectRatioMode.KeepAspectRatio,
                             Qt.TransformationMode.SmoothTransformation)
-        p.drawPixmap(QRectF(rect.center().x() - scaled.width() / 2, rect.center().y() - scaled.height() / 2,
-                            scaled.width(), scaled.height()), scaled, QRectF(scaled.rect()))
+        fg_rect = QRectF(rect.center().x() - scaled.width() / 2, rect.center().y() - scaled.height() / 2,
+                         scaled.width(), scaled.height())
+        fg_clip = QPainterPath()
+        fg_clip.addRoundedRect(fg_rect, 5, 5)
+        p.save()
+        p.setClipPath(fg_clip)
+        p.drawPixmap(fg_rect, scaled, QRectF(scaled.rect()))
+        p.restore()
+        p.setPen(QPen(QColor(255, 255, 255, 42), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(fg_rect.adjusted(0.5, 0.5, -0.5, -0.5), 5, 5)
     p.restore()
 
 
@@ -289,6 +357,8 @@ class CoverCache:
     def __init__(self):
         self.images = {}
         self.gray = {}
+        self.blurred_card = {}
+        self.blurred_hero = {}
 
     def load(self, works, images):
         # One entry per work (older performance tests count this dict). A null
@@ -296,6 +366,8 @@ class CoverCache:
         self.images = {w.id: (QPixmap.fromImage(images[w.id]) if w.id in images and not images[w.id].isNull()
                              else QPixmap()) for w in works}
         self.gray = {}
+        self.blurred_card = {}
+        self.blurred_hero = {}
 
     def has_cover(self, wid):
         pix = self.images.get(wid)
@@ -315,6 +387,17 @@ class CoverCache:
                 self.gray[wid] = QPixmap.fromImage(pix.toImage().convertToFormat(QImage.Format.Format_Grayscale8))
             return self.gray[wid]
         return pix
+
+    def get_blurred_card(self, wid, gray=False):
+        key = (wid, bool(gray))
+        if key not in self.blurred_card:
+            self.blurred_card[key] = make_blurred_pixmap(self.get(wid, gray), 160, 240, 28, 42)
+        return self.blurred_card[key]
+
+    def get_blurred_hero(self, wid):
+        if wid not in self.blurred_hero:
+            self.blurred_hero[wid] = make_blurred_pixmap(self.get(wid), 480, 220, 48, 22)
+        return self.blurred_hero[wid]
 
 
 class GhostButton(QAbstractButton):
@@ -368,10 +451,12 @@ class DetailMoreButton(Button):
 
     def paintEvent(self, event):
         super().paintEvent(event)
+        t = self.owner.theme
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(QPen(self.palette().buttonText().color(), 1.5))
-        x, y = self.width() - 22, self.height() / 2 - 2
+        color = t.color("ink" if self.underMouse() and self.isEnabled() else "sub")
+        p.setPen(QPen(color, 1.5))
+        x, y = self.width() - 20, self.height() / 2 - 2
         p.drawLine(QPointF(x - 4, y), QPointF(x, y + 4))
         p.drawLine(QPointF(x, y + 4), QPointF(x + 4, y))
         p.end()
@@ -440,20 +525,29 @@ class SegmentBar(QFrame):
         rounded(p, QRectF(self.rect()), self.owner.theme.color("chip"), 9)
 
 
-class CoverDelegate(QStyledItemDelegate):
+class CoverDelegate(QtWidgets.QStyledItemDelegate):
     PAD = 8
     GAP_X, GAP_Y = 18, 16
     MIN_W, MAX_W = 176, 240
+    WIDE_MIN_W, WIDE_MAX_W = 248, 320
 
     def __init__(self, page):
         super().__init__(page)
         self.page = page
         self.card_width = 180
         self.hover_row = -1
+        self.aspect_mode = "portrait"
+
+    def min_w(self):
+        return self.WIDE_MIN_W if self.aspect_mode == "wide" else self.MIN_W
+
+    def max_w(self):
+        return self.WIDE_MAX_W if self.aspect_mode == "wide" else self.MAX_W
 
     def card_height(self):
-        # poster (2:3 of the padded width) + two text lines (45) + top/bottom padding
-        return int((self.card_width - 2 * self.PAD) * 1.5) + 2 * self.PAD + 45
+        # poster (2:3 or 16:9 of padded width) + two text lines (45) + top/bottom padding
+        ratio = 9 / 16 if self.aspect_mode == "wide" else 1.5
+        return int((self.card_width - 2 * self.PAD) * ratio) + 2 * self.PAD + 45
 
     def sizeHint(self, option, index):
         return QSize(self.card_width, self.card_height())
@@ -463,13 +557,37 @@ class CoverDelegate(QStyledItemDelegate):
 
     def _art_rect(self, item_rect):
         r = self.card_rect(item_rect)
-        return QRectF(r.left(), r.top(), r.width(), r.width() * 1.5)
+        ratio = 9 / 16 if self.aspect_mode == "wide" else 1.5
+        return QRectF(r.left(), r.top(), r.width(), r.width() * ratio)
 
     def _work_at(self, item_rect):
         """Resolve the work for an item rectangle passed in from outside paint()."""
         view = self.page.view
         index = view.indexAt(QRectF(item_rect).center().toPoint())
         return index.data(Qt.ItemDataRole.UserRole) if index.isValid() else None
+
+    def is_playable(self, work) -> bool:
+        owner = self.page.owner
+        return (
+            work is not None
+            and not is_packed_only(work)
+            and work.availability != "missing"
+            and self.page.location_of(work.id) != "已删除"
+            and self.page.writable()
+            and work.id not in getattr(owner, "trackers", {})
+        )
+
+    def play_rect(self, item_rect: QRect, work=None) -> QRectF | None:
+        rect = QRectF(item_rect)
+        work = work if work is not None else self._work_at(rect)
+        if not self.is_playable(work):
+            return None
+        art = self._art_rect(rect)
+        size = 30.0
+        find = self.find_rect(rect, work)
+        if find is not None:
+            return QRectF(find.right() - size, find.top() - 6.0 - size, size, size)
+        return QRectF(art.right() - 8.0 - size, art.bottom() - 8.0 - size, size, size)
 
     def find_rect(self, item_rect: QRect, work=None) -> QRectF | None:
         """The '找资料' tag in viewport coordinates, or None.
@@ -498,6 +616,7 @@ class CoverDelegate(QStyledItemDelegate):
         t = self.page.owner.theme
         selected = index in self.page.view.selectionModel().selectedIndexes()
         multi = len(self.page.view.selectionModel().selectedIndexes()) > 1
+        hovered = self.hover_row == index.row()
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         card = self.card_rect(option.rect)
@@ -508,26 +627,31 @@ class CoverDelegate(QStyledItemDelegate):
             p.drawRoundedRect(art.adjusted(-3, -3, 3, 3), 10, 10)
             p.setPen(QPen(t.color("paper"), 2))
             p.drawRoundedRect(art.adjusted(-1, -1, 1, 1), 9, 9)
+        elif hovered:
+            p.setPen(QPen(t.color("beni", 60), 5))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(art.adjusted(-1.5, -1.5, 1.5, 1.5), 11, 11)
         has_cover = self.page.cache.has_cover(w.id)
-        pix = self.page.cache.get(w.id, poster_is_gray(w)) if has_cover else None
+        gray = poster_is_gray(w)
+        pix = self.page.cache.get(w.id, gray) if has_cover else None
         hidden = w.hidden
         if pix is not None:
             p.save()
             if hidden:
                 p.setOpacity(.45)
-            draw_poster(p, art, pix, 10)
+            blurred = self.page.cache.get_blurred_card(w.id, gray)
+            draw_poster(p, art, pix, 10, blurred=blurred, aspect_mode=self.aspect_mode)
             p.restore()
-            if t.name != "media":
-                p.setPen(QPen(t.color("line"), 1))
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawRoundedRect(art, 8, 8)
+            p.setPen(QPen(t.color("beni" if hovered else "line"), 2 if hovered else 1))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(art, 10, 10)
         else:
             p.save()
             if hidden:
                 p.setOpacity(.45)
-            rounded(p, art, t.color("placeholder"), 10, t.color("line"))
+            rounded(p, art, t.color("placeholder"), 10, t.color("beni" if hovered else "line"), 2 if hovered else 1)
             p.setPen(t.color("sub"))
-            p.setFont(font("body", 15, True))
+            p.setFont(font("editorial", 15, True))
             fm = p.fontMetrics()
             words, lines, current = str(w.title), [], ""
             for char in words:
@@ -545,6 +669,13 @@ class CoverDelegate(QStyledItemDelegate):
                 lines[-1] = fm.elidedText(lines[-1] + "…", Qt.TextElideMode.ElideRight, int(art.width() - 32))
             box = QRectF(art.left() + 16, art.top(), art.width() - 32, art.height())
             p.drawText(box, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, "\n".join(lines))
+            p.restore()
+        if hovered:
+            p.save()
+            scrim = QPainterPath()
+            scrim.addRoundedRect(art, 10, 10)
+            p.setClipPath(scrim)
+            p.fillRect(art, QColor(10, 9, 14, 112))
             p.restore()
         # Status badge: a rounded chip in the poster's top-left corner.
         st = self.page.status_of(w.id)
@@ -578,11 +709,25 @@ class CoverDelegate(QStyledItemDelegate):
             p.drawText(tag, Qt.AlignmentFlag.AlignCenter, tag_text)
         find = self.find_rect(option.rect, w)
         if find is not None:
-            hover = self.hover_row == index.row()
-            rounded(p, find, t.color("beni") if hover else t.color("white" if t.name == "day" else "card", 242), 6)
-            p.setPen(t.color("on_accent") if hover else t.color("beni"))
+            rounded(p, find, t.color("beni") if hovered else t.color("white" if t.name == "day" else "card", 242), 6)
+            p.setPen(t.color("on_accent") if hovered else t.color("beni"))
             p.setFont(font("body", 11))
             p.drawText(find, Qt.AlignmentFlag.AlignCenter, "找资料")
+        if hovered:
+            play = self.play_rect(option.rect, w)
+            if play is not None:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(255, 255, 255, 42))
+                p.drawEllipse(play.adjusted(-3, -3, 3, 3))
+                grad = QLinearGradient(play.topLeft(), play.bottomLeft())
+                grad.setColorAt(0, t.color("primary_top"))
+                grad.setColorAt(1, t.color("primary_bottom"))
+                p.setBrush(QBrush(grad))
+                p.drawEllipse(play)
+                cx, cy = play.center().x() + 1.0, play.center().y()
+                tri = QPolygonF([QPointF(cx - 4.5, cy - 5.5), QPointF(cx - 4.5, cy + 5.5), QPointF(cx + 5.5, cy)])
+                p.setBrush(t.color("on_accent"))
+                p.drawPolygon(tri)
         if selected and multi:
             b = QRectF(card.right() - 18, card.top() + 4, 22, 22)
             rounded(p, b, t.color("beni"), 11, t.color("on_accent"), 1)
@@ -591,7 +736,7 @@ class CoverDelegate(QStyledItemDelegate):
             p.drawLine(QPointF(c.x() - 5, c.y()), QPointF(c.x() - 1, c.y() + 4))
             p.drawLine(QPointF(c.x() - 1, c.y() + 4), QPointF(c.x() + 5, c.y() - 4))
         p.setPen(t.color("ink"))
-        p.setFont(font("body", 13))
+        p.setFont(font("body", 13, hovered))
         title = p.fontMetrics().elidedText(w.title, Qt.TextElideMode.ElideRight, int(card.width()))
         p.drawText(QRectF(card.left(), art.bottom() + 7, card.width(), 19), title)
         p.setPen(t.color("faint"))
@@ -605,10 +750,20 @@ class CoverDelegate(QStyledItemDelegate):
 
 
 class ShelfView(QListView):
-    """Mouse tracking + find-tag clicks; the filter only lives on the viewport."""
+    """Mouse tracking + find-tag & quick-play clicks; the filter only lives on the viewport."""
+    _ANY_MOD = (
+        Qt.KeyboardModifier.ControlModifier
+        | Qt.KeyboardModifier.ShiftModifier
+        | Qt.KeyboardModifier.AltModifier
+        | Qt.KeyboardModifier.MetaModifier
+    )
+
     def __init__(self, page):
         super().__init__(page)
         self.page = page
+        self._play_pressed_row = -1
+        self._play_dblclick_swallow = False
+        self._mod_pressed = False
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)
         self.viewport().installEventFilter(self)
@@ -649,21 +804,72 @@ class ShelfView(QListView):
             if row != delegate.hover_row:
                 delegate.hover_row = row
                 self.viewport().update()
+            if self._play_pressed_row != -1:
+                return True
         elif event.type() == QEvent.Type.Leave:
             if delegate.hover_row != -1:
                 delegate.hover_row = -1
                 self.viewport().update()
         elif event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            self._play_pressed_row = -1
+            self._play_dblclick_swallow = False
+            mods = event.modifiers() | QApplication.keyboardModifiers()
+            has_mods = bool(mods & self._ANY_MOD)
+            self._mod_pressed = has_mods
+            if has_mods:
+                return False
             pos = event.position().toPoint()
             index = self.indexAt(pos)
             if index.isValid():
-                tag = delegate.find_rect(self.visualRect(index))
+                rect = self.visualRect(index)
+                tag = delegate.find_rect(rect)
                 if tag is not None and tag.contains(QPointF(pos)):
                     w = index.data(Qt.ItemDataRole.UserRole)
                     if w is not None:
                         self.page.owner.open_find(w.id)
                         return True
+                if delegate.hover_row == index.row():
+                    w = index.data(Qt.ItemDataRole.UserRole)
+                    play_btn = delegate.play_rect(rect, w)
+                    if play_btn is not None and play_btn.contains(QPointF(pos)):
+                        self._play_pressed_row = index.row()
+                        return True
+        elif event.type() == QEvent.Type.MouseButtonDblClick and event.button() == Qt.MouseButton.LeftButton:
+            mods = event.modifiers() | QApplication.keyboardModifiers()
+            if mods & self._ANY_MOD:
+                return False
+            pos = event.position().toPoint()
+            index = self.indexAt(pos)
+            if index.isValid() and delegate.hover_row == index.row():
+                w = index.data(Qt.ItemDataRole.UserRole)
+                play_btn = delegate.play_rect(self.visualRect(index), w)
+                if play_btn is not None and play_btn.contains(QPointF(pos)):
+                    self._play_dblclick_swallow = True
+                    return True
         elif event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+            if self._play_dblclick_swallow:
+                self._play_dblclick_swallow = False
+                self._mod_pressed = False
+                return True
+            mods = event.modifiers() | QApplication.keyboardModifiers()
+            has_mods = bool(mods & self._ANY_MOD)
+            if self._play_pressed_row != -1:
+                pressed_row = self._play_pressed_row
+                self._play_pressed_row = -1
+                self._mod_pressed = False
+                if not has_mods:
+                    pos = event.position().toPoint()
+                    index = self.indexAt(pos)
+                    if index.isValid() and index.row() == pressed_row:
+                        w = index.data(Qt.ItemDataRole.UserRole)
+                        play_btn = delegate.play_rect(self.visualRect(index), w)
+                        if w is not None and play_btn is not None and play_btn.contains(QPointF(pos)):
+                            self.page.quick_play_work(w.id)
+                return True
+            was_mod_pressed = self._mod_pressed
+            self._mod_pressed = False
+            if has_mods or was_mod_pressed:
+                return False  # Ctrl / Shift / Alt / Meta click is selection only
             pos = event.position().toPoint()
             index = self.indexAt(pos)
             if index.isValid():
@@ -671,9 +877,6 @@ class ShelfView(QListView):
                 tag = delegate.find_rect(rect)
                 if tag is not None and tag.contains(QPointF(pos)):
                     return False  # the "找资料" chip was handled on press
-                mods = event.modifiers() | QApplication.keyboardModifiers()
-                if mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
-                    return False  # Ctrl / Shift click is multi-select
                 w = index.data(Qt.ItemDataRole.UserRole)
                 if w is not None:
                     self.setCurrentIndex(index)
@@ -715,16 +918,17 @@ class Hero(QWidget):
         cache = self.detail.library_page.cache
         pix = cache.get(work.id) if work and cache.has_cover(work.id) else None
         if pix is not None:
-            draw_poster(p, rect, pix, 14)
-            if t.name != "media":
-                p.setPen(QPen(t.color("line"), 1))
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawRoundedRect(rect, 10, 10)
+            blurred = cache.get_blurred_card(work.id)
+            draw_poster(p, rect, pix, 14, blurred=blurred, aspect_mode="portrait")
+            rim = QColor(255, 255, 255, 32) if t.name != "day" else t.color("line")
+            p.setPen(QPen(rim, 1))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(rect, 14, 14)
         else:
             rounded(p, rect, t.color("placeholder"), 14, t.color("line"))
             if work:
                 p.setPen(t.color("sub"))
-                p.setFont(font("body", 15, True))
+                p.setFont(font("editorial", 15, True))
                 p.drawText(rect.adjusted(16, 0, -16, 0),
                            Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, work.title)
 
@@ -769,24 +973,60 @@ class WrapLabel(QLabel):
         super().setText("\n".join(lines))
 
 
+class SubtitleLabel(QLabel):
+    """Subtitle line supporting clickable brand links while keeping plain-text compatibility."""
+    def __init__(self, size, color, parent=None):
+        super().__init__(parent)
+        self._full = ""
+        self.setFont(font("body", size))
+        self.setStyleSheet(f"color:{color}; background:transparent")
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        self.setOpenExternalLinks(False)
+        self.setWordWrap(True)
+
+    def set_full_text(self, text):
+        self._full = text or ""
+        self.setToolTip(self._full)
+        super().setText(html_mod.escape(self._full))
+
+    def set_rich_text(self, html_text, tooltip=""):
+        self._full = tooltip or ""
+        self.setToolTip(self._full)
+        super().setText(html_text)
+
+
 class TagChip(QPushButton):
     def __init__(self, owner, text, callback=None, parent=None):
         super().__init__(text, parent)
         self.owner = owner
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFont(font("body", 11.5))
-        self.setFixedHeight(24)
-        self.setMinimumWidth(QFontMetrics(self.font()).horizontalAdvance(text) + 18)
+        chip_font = font("body", 11.5)
+        self.setFont(chip_font)
+        # Clear global QPushButton padding/min-height so sizeHint matches fixed height cleanly.
+        self.setStyleSheet("QPushButton { padding: 0; border: 0; min-height: 0; background: transparent; }")
+        fm = QFontMetrics(chip_font)
+        h = max(26, fm.height() + 8)
+        w = fm.horizontalAdvance(text) + 18
+        self._chip_size = QSize(w, h)
+        self.setFixedSize(self._chip_size)
         if callback:
             self.clicked.connect(callback)
+
+    def sizeHint(self):
+        return self._chip_size
+
+    def minimumSizeHint(self):
+        return self._chip_size
 
     def paintEvent(self, event):
         t = self.owner.theme
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rounded(p, QRectF(self.rect()), t.color("chip"), 6)
+        hover = self.underMouse()
+        rounded(p, QRectF(self.rect()), t.color("usube" if hover else "chip"), 6)
         p.setFont(font("body", 11.5))
-        p.setPen(t.color("sub"))
+        p.setPen(t.color("beni" if hover else "sub"))
         p.drawText(QRectF(self.rect()).adjusted(9, 0, -9, 0),
                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
 
@@ -801,9 +1041,28 @@ class DetailFacts(QWidget):
         self.expanded = False
         self.flow = FlowLayout(self, spacing=6)
         self.flow.setContentsMargins(0, 0, 0, 0)
+        sp = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        sp.setHeightForWidth(True)
+        self.setSizePolicy(sp)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self.flow.heightForWidth(max(1, width))
 
     def sizeHint(self):
-        return QSize(300, self.flow.heightForWidth(300))
+        w = self.width() if self.width() > 0 else 300
+        return QSize(w, self.heightForWidth(w))
+
+    def minimumSizeHint(self):
+        w = self.width() if self.width() > 0 else 300
+        return QSize(0, self.heightForWidth(w))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self.updateGeometry()
 
     def text(self):
         return self._text
@@ -829,13 +1088,15 @@ class DetailFacts(QWidget):
         clear_layout(self.flow)
         page = self.detail.library_page
         if not self.ids:
+            self.flow.invalidate()
+            self.updateGeometry()
             return
         shown = self.ids if self.expanded else self.ids[:10]
         for i in shown:
             if i not in page.tags:
                 continue
             chip = TagChip(self.detail.owner, page.tags[i].name,
-                           lambda checked=False, tag_id=i: page.set_meta_state("tag", tag_id, "in"))
+                           lambda checked=False, tag_id=i: self.detail.activate_link(f"tag:{tag_id}"))
             self.flow.addWidget(chip)
             chip.show()
         rest = len(self.ids) - 10
@@ -843,7 +1104,8 @@ class DetailFacts(QWidget):
             more = TagChip(self.detail.owner, f"+{rest}", self._expand)
             self.flow.addWidget(more)
             more.show()
-        self.adjustSize()
+        self.flow.invalidate()
+        self.updateGeometry()
 
 
 class ConditionBar(QWidget):
@@ -857,6 +1119,35 @@ class ConditionBar(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         rounded(p, QRectF(self.rect()).adjusted(1, 1, -1, -1), self.owner.theme.color("usube"), 13)
+
+
+class ArchiveSearchHint(QAbstractButton):
+    """Clickable notice shown above the wall when search matches packed-only works."""
+
+    def __init__(self, owner, callback=None, parent=None):
+        super().__init__(parent)
+        self.owner = owner
+        self.setObjectName("archiveSearchHint")
+        self.setFixedHeight(32)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        if callback:
+            self.clicked.connect(callback)
+        self.hide()
+
+    def paintEvent(self, event):
+        t = self.owner.theme
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        bg = t.color("card_elev" if self.underMouse() else "usube")
+        border = t.color("beni" if self.underMouse() else "line")
+        rounded(p, rect, bg, 10, border, 1)
+        p.setFont(font("body", 12.5))
+        p.setPen(t.color("beni"))
+        p.drawText(rect.adjusted(14, 0, -76, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
+        p.setFont(font("body", 12, True))
+        p.drawText(rect.adjusted(0, 0, -14, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, "查看 →")
 
 
 class Pill(QAbstractButton):
@@ -920,30 +1211,101 @@ class CapsuleSlot(QWidget):
         rounded(p, QRectF(self.rect()), self.owner.theme.color("card"), self.height() / 2)
 
 
-class SidebarWidget(QWidget):
-    """The 200px wall-coloured filter rail; no right-hand separator line."""
+class FrameSurface(QWidget):
+    """Outer window frame canvas holding floating islands."""
 
     def __init__(self, owner, parent=None):
         super().__init__(parent)
         self.owner = owner
 
     def paintEvent(self, event):
+        QPainter(self).fillRect(self.rect(), self.owner.theme.color("frame"))
+
+
+class FloatingCanvas(QWidget):
+    """14px rounded floating paper card with subtle washi grain and hairline edge."""
+
+    def __init__(self, owner, parent=None):
+        super().__init__(parent)
+        self.owner = owner
+
+    def paintEvent(self, event):
+        t = self.owner.theme
         p = QPainter(self)
-        p.fillRect(self.rect(), self.owner.theme.color("wall"))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, 14, 14)
+        p.save()
+        p.setClipPath(clip)
+        p.fillRect(self.rect(), t.color("paper"))
+        if t.name in ("media", "sakura"):
+            p.setOpacity(0.055)
+            p.fillRect(self.rect(), QBrush(asset("texture/washi-night.jpg").scaledToWidth(420)))
+        else:
+            p.setOpacity(0.13 if t.name == "day" else 0.18)
+            p.fillRect(self.rect(), QBrush(asset(f"texture/washi-{t.name}.jpg").scaledToWidth(420)))
+        p.restore()
+        p.setPen(QPen(t.color("line"), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(rect, 14, 14)
+
+
+class SidebarWidget(QWidget):
+    """The 200px floating rounded filter rail."""
+
+    def __init__(self, owner, parent=None):
+        super().__init__(parent)
+        self.owner = owner
+
+    def paintEvent(self, event):
+        t = self.owner.theme
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        rounded(p, rect, t.color("wall"), 14, t.color("line"), 1)
+
+
+def _draw_side_icon(p, kind, rect, color):
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QPen(color, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    cx, cy = rect.center().x(), rect.center().y()
+    if kind == "all":
+        for dx, dy in ((-3.5, -3.5), (1, -3.5), (-3.5, 1), (1, 1)):
+            p.drawRoundedRect(QRectF(cx + dx, cy + dy, 3.2, 3.2), 0.8, 0.8)
+    elif kind == "jp":
+        p.drawRoundedRect(QRectF(cx - 4.5, cy - 5, 9, 10), 1.5, 1.5)
+        p.drawLine(QPointF(cx - 1.5, cy - 5), QPointF(cx - 1.5, cy + 5))
+    elif kind == "doujin":
+        p.drawLine(QPointF(cx, cy - 5), QPointF(cx, cy + 5))
+        p.drawLine(QPointF(cx - 5, cy), QPointF(cx + 5, cy))
+        p.drawEllipse(QRectF(cx - 2.5, cy - 2.5, 5, 5))
+    elif kind == "west":
+        p.drawEllipse(QRectF(cx - 5, cy - 5, 10, 10))
+        p.drawLine(QPointF(cx - 5, cy), QPointF(cx + 5, cy))
+        p.drawEllipse(QRectF(cx - 2.4, cy - 5, 4.8, 10))
+    else:
+        p.drawRoundedRect(QRectF(cx - 5, cy - 4, 10, 8.5), 1.8, 1.8)
+        p.drawLine(QPointF(cx - 5, cy - 1.5), QPointF(cx + 5, cy - 1.5))
+    p.restore()
 
 
 class SideButton(QAbstractButton):
-    """A selectable filter row in the left sidebar: name, count, optional dot."""
+    """A selectable filter row in the left sidebar: icon/dot, name, mono count."""
 
-    def __init__(self, owner, name, dot_role=None, parent=None):
+    def __init__(self, owner, name, dot_role=None, parent=None, *, icon_kind=None, compact=False):
         super().__init__(parent)
         self.owner = owner
         self.name = name
         self.dot_role = dot_role
+        self.icon_kind = icon_kind
+        self.compact = compact
         self._count = 0
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(36)
+        self.setFixedHeight(26 if compact else 30)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setText(f"{name} 0")
 
@@ -958,26 +1320,342 @@ class SideButton(QAbstractButton):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         on = self.isChecked()
         if on:
-            rounded(p, QRectF(self.rect()), t.color("usube"), 10)
+            rounded(p, QRectF(self.rect()), t.color("usube"), 8)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(t.color("beni"))
+            p.drawRoundedRect(QRectF(0, 6, 3, self.height() - 12), 1.5, 1.5)
         elif self.underMouse():
-            rounded(p, QRectF(self.rect()), t.color("card"), 10)
-        x = 12
-        if self.dot_role is not None:
+            rounded(p, QRectF(self.rect()), t.color("card"), 8)
+        x = 10
+        if self.icon_kind is not None:
+            _draw_side_icon(p, self.icon_kind, QRectF(x, (self.height() - 14) / 2, 14, 14),
+                            t.color("beni" if on else "sub"))
+            x += 20
+        elif self.dot_role is not None:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(t.color(self.dot_role))
-            p.drawEllipse(QRectF(x, self.height() / 2 - 4, 8, 8))
-            x += 18
+            p.drawEllipse(QRectF(x + 2, self.height() / 2 - 3.5, 7, 7))
+            x += 16
         name = self.name
         count = str(self._count)
-        p.setFont(font("body", 13, on))
+        p.setFont(font("body", 11.5 if self.compact else 12.5, on))
         fm = p.fontMetrics()
         p.setPen(t.color("ink" if on else "sub"))
-        p.drawText(QRectF(x, 0, max(1, fm.horizontalAdvance(name) + 6), self.height()),
-                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, name)
-        p.setFont(font("body", 12, on))
+        max_w = max(1, self.width() - x - 34)
+        p.drawText(QRectF(x, 0, min(max_w, fm.horizontalAdvance(name) + 6), self.height()),
+                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                   fm.elidedText(name, Qt.TextElideMode.ElideRight, max_w))
+        p.setFont(font("mono", 11, on))
         p.setPen(t.color("beni" if on else "faint"))
-        p.drawText(QRectF(self.rect()).adjusted(0, 0, -12, 0),
+        p.drawText(QRectF(self.rect()).adjusted(0, 0, -10, 0),
                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, count)
+
+
+class StatusTileButton(QAbstractButton):
+    """Compact 2x2 status metric tile in the floating sidebar."""
+
+    def __init__(self, owner, name, dot_role, parent=None):
+        super().__init__(parent)
+        self.owner = owner
+        self.name = name
+        self.dot_role = dot_role
+        self._count = 0
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(44)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setText(f"{name} 0")
+
+    def set_count(self, n):
+        self._count = n
+        self.setText(f"{self.name} {n}")
+        self.update()
+
+    def paintEvent(self, event):
+        t = self.owner.theme
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        on = self.isChecked()
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        bg = t.color("usube" if on else ("card_elev" if self.underMouse() else "card"))
+        border = t.color("beni" if on else ("line_hi" if self.underMouse() else "line"))
+        rounded(p, rect, bg, 9, border, 1)
+        p.setFont(font("body", 11, on))
+        p.setPen(t.color("ink" if on else "sub"))
+        p.drawText(QRectF(9, 5, self.width() - 24, 15), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.name)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(t.color(self.dot_role))
+        p.drawEllipse(QRectF(self.width() - 15, 9, 7, 7))
+        p.setFont(font("mono", 14.5, True))
+        p.setPen(t.color("beni" if on else "ink"))
+        p.drawText(QRectF(9, 21, self.width() - 18, 19), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, str(self._count))
+
+
+class LocationChip(QAbstractButton):
+    """Compact horizontal pill chip for location & folder filters."""
+
+    def __init__(self, owner, name, parent=None):
+        super().__init__(parent)
+        self.owner = owner
+        self.name = name
+        self._count = 0
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(24)
+        self.setToolTip(name)
+        self.setText(f"{name} 0")
+        self._sync_size()
+
+    def set_count(self, n):
+        self._count = n
+        self.setText(f"{self.name} {n}")
+        self.setToolTip(f"{self.name} ({n})")
+        self._sync_size()
+        self.update()
+
+    def _sync_size(self):
+        fm = QFontMetrics(font("body", 11))
+        fmm = QFontMetrics(font("mono", 10))
+        w = fm.horizontalAdvance(self.name) + fmm.horizontalAdvance(str(self._count)) + 20
+        self.setFixedSize(min(180, max(44, w)), 24)
+        if self.parentWidget() is not None and hasattr(self.parentWidget(), "update_height"):
+            self.parentWidget().update_height()
+
+    def paintEvent(self, event):
+        t = self.owner.theme
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        on = self.isChecked()
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        bg = t.color("seal_tint" if on else ("card_elev" if self.underMouse() else "card"))
+        border = t.color("seal" if on else ("line_hi" if self.underMouse() else "line"))
+        rounded(p, rect, bg, 7, border, 1)
+        count = str(self._count)
+        p.setFont(font("mono", 10, on))
+        cw = p.fontMetrics().horizontalAdvance(count)
+        p.setFont(font("body", 11, on))
+        name = p.fontMetrics().elidedText(self.name, Qt.TextElideMode.ElideRight, max(12, self.width() - cw - 18))
+        p.setPen(t.color("ink" if on else "sub"))
+        p.drawText(QRectF(7, 0, self.width() - cw - 14, self.height()),
+                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, name)
+        p.setFont(font("mono", 10, on))
+        p.setPen(t.color("seal" if on else "faint"))
+        p.drawText(QRectF(0, 0, self.width() - 7, self.height()),
+                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, count)
+
+
+class ChipFlow(QWidget):
+    """Fixed-width FlowLayout container inside the 200px sidebar."""
+
+    def __init__(self, width=180, spacing=5, parent=None):
+        super().__init__(parent)
+        self._flow_width = width
+        self.flow = FlowLayout(self, spacing=spacing)
+        self.flow.setContentsMargins(0, 0, 0, 0)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def update_height(self):
+        self.setFixedHeight(max(24, self.flow.heightForWidth(self._flow_width)))
+
+
+class MiniResumeCard(QAbstractButton):
+    """Top-of-sidebar mini card showing the latest active game with quick play."""
+
+    def __init__(self, page, parent=None):
+        super().__init__(parent)
+        self.page = page
+        self.owner = page.owner
+        self.work = None
+        self.subtitle_text = ""
+        self.setObjectName("sidebarResumeCard")
+        self.setFixedHeight(56)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clicked.connect(self._activate)
+        self.hide()
+
+    def set_work(self, work, subtitle_text=""):
+        self.work = work
+        self.subtitle_text = subtitle_text
+        self.setVisible(work is not None)
+        if work is not None:
+            self.setToolTip(f"继续游玩：{work.title}\n{subtitle_text}")
+        self.update()
+
+    def _activate(self):
+        if self.work is None:
+            return
+        if self.page.view.itemDelegate().is_playable(self.work):
+            self.page.quick_play_work(self.work.id)
+        else:
+            self.page.open_detail(self.work.id)
+
+    def paintEvent(self, event):
+        if self.work is None:
+            return
+        t = self.owner.theme
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, 10, 10)
+        p.save()
+        p.setClipPath(clip)
+        cache = self.page.cache
+        has_cover = cache.has_cover(self.work.id)
+        if has_cover:
+            bg = cache.get_blurred_card(self.work.id)
+            if not bg.isNull():
+                p.drawPixmap(rect, bg, QRectF(bg.rect()))
+            p.fillRect(rect, QColor(14, 12, 18, 175 if t.name != "day" else 135))
+        else:
+            p.fillRect(rect, t.color("card"))
+        p.restore()
+        p.setPen(QPen(t.color("beni" if self.underMouse() else "line_hi"), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(rect, 10, 10)
+
+        thumb = QRectF(7, 7, 30, 42)
+        if has_cover:
+            draw_poster(p, thumb, cache.get(self.work.id), 5, blurred=cache.get_blurred_card(self.work.id))
+        else:
+            rounded(p, thumb, t.color("placeholder"), 5, t.color("line"))
+
+        text_color = QColor("#F5F0E6") if (has_cover or t.name != "day") else t.color("ink")
+        sub_color = QColor(245, 240, 230, 170) if (has_cover or t.name != "day") else t.color("sub")
+        tx, tw = 44, max(20, self.width() - 78)
+        p.setFont(font("body", 9.5, True))
+        p.setPen(t.color("beni"))
+        p.drawText(QRectF(tx, 7, tw, 13), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "正在游玩")
+        p.setFont(font("body", 11.5, True))
+        p.setPen(text_color)
+        p.drawText(QRectF(tx, 21, tw, 16), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                   p.fontMetrics().elidedText(self.work.title, Qt.TextElideMode.ElideRight, int(tw)))
+        p.setFont(font("mono", 9.5))
+        p.setPen(sub_color)
+        p.drawText(QRectF(tx, 37, tw, 13), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                   p.fontMetrics().elidedText(self.subtitle_text, Qt.TextElideMode.ElideRight, int(tw)))
+
+        play_btn = QRectF(self.width() - 31, 16, 24, 24)
+        grad = QLinearGradient(play_btn.topLeft(), play_btn.bottomLeft())
+        grad.setColorAt(0, t.color("primary_top"))
+        grad.setColorAt(1, t.color("primary_bottom"))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(grad))
+        p.drawEllipse(play_btn)
+        cx, cy = play_btn.center().x() + 1, play_btn.center().y()
+        p.setBrush(t.color("on_accent"))
+        p.drawPolygon(QPolygonF([QPointF(cx - 3.5, cy - 4.5), QPointF(cx - 3.5, cy + 4.5), QPointF(cx + 5, cy)]))
+
+
+class ShioriBookplate(QWidget):
+    """Quiet circular Shiori librarian seal at the bottom of the sidebar."""
+
+    def __init__(self, owner, parent=None):
+        super().__init__(parent)
+        self.owner = owner
+        self.bound_count = 0
+        self.total_count = 0
+        self.setFixedHeight(36)
+
+    def set_counts(self, bound, total):
+        self.bound_count = bound
+        self.total_count = total
+        self.setVisible(self.owner.show_mascot)
+        self.update()
+
+    def paintEvent(self, event):
+        if not self.owner.show_mascot:
+            return
+        t = self.owner.theme
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        rounded(p, rect, t.color("card"), 9, t.color("line"), 1)
+        from .mascot import shiori as shiori_pix
+        src = shiori_pix(t.name, "cheer", "close")
+        if not src.isNull():
+            av = QRectF(6, 6, 24, 24)
+            clip = QPainterPath()
+            clip.addEllipse(av)
+            p.save()
+            p.setClipPath(clip)
+            p.drawPixmap(av, src, QRectF(src.rect()))
+            p.restore()
+            p.setPen(QPen(t.color("line_hi"), 1))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(av)
+        p.setFont(font("body", 11, True))
+        p.setPen(t.color("ink"))
+        p.drawText(QRectF(36, 6, self.width() - 42, 13), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "栞 · 书架司书")
+        p.setFont(font("mono", 9.5))
+        p.setPen(t.color("faint"))
+        p.drawText(QRectF(36, 20, self.width() - 42, 12), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                   f"已整 {self.bound_count}/{self.total_count}")
+
+
+class AspectToggle(QWidget):
+    """Pill toggle switching library wall cards between 2:3 portrait and 16:9 wide."""
+
+    def __init__(self, owner, page, parent=None):
+        super().__init__(parent)
+        self.owner = owner
+        self.page = page
+        self.setObjectName("aspectToggle")
+        self.setFixedHeight(28)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(2)
+        self.portrait_btn = self._make_btn("2:3", "aspectPortrait", "竖卡 2:3", "portrait")
+        self.wide_btn = self._make_btn("16:9", "aspectWide", "宽卡 16:9（欧美横图适配）", "wide")
+        lay.addWidget(self.portrait_btn)
+        lay.addWidget(self.wide_btn)
+        self.sync("portrait")
+
+    def _make_btn(self, text, obj, tip, mode):
+        b = QPushButton(text)
+        b.setObjectName(obj)
+        b.setAccessibleName(tip)
+        b.setToolTip(tip)
+        b.setCheckable(True)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setFixedSize(44, 24)
+        b.setStyleSheet("QPushButton { background:transparent; border:0; padding:0; font-size:11px; min-height:24px; }")
+        b.clicked.connect(lambda checked=False, m=mode: self.page.set_wall_aspect(m))
+        return b
+
+    def sync(self, mode):
+        self.portrait_btn.setChecked(mode != "wide")
+        self.wide_btn.setChecked(mode == "wide")
+        t = self.owner.theme.roles
+        for b in (self.portrait_btn, self.wide_btn):
+            on = b.isChecked()
+            bg = t["beni"] if on else "transparent"
+            fg = t["on_accent"] if on else t["sub"]
+            weight = "bold" if on else "normal"
+            b.setStyleSheet(
+                f"QPushButton {{ background:{bg}; color:{fg}; border:0; border-radius:12px; "
+                f"padding:0; font-size:11px; font-weight:{weight}; min-height:24px; }}"
+            )
+
+    def paintEvent(self, event):
+        t = self.owner.theme
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rounded(p, QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), t.color("card"), self.height() / 2, t.color("line"), 1)
+
+
+class StatsStrip(QWidget):
+    """Editorial metrics row framed by subtle top and bottom hairline dividers."""
+
+    def __init__(self, owner, parent=None):
+        super().__init__(parent)
+        self.owner = owner
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        line = self.owner.theme.color("line")
+        p.fillRect(QRect(0, 0, self.width(), 1), line)
+        p.fillRect(QRect(0, self.height() - 1, self.width(), 1), line)
 
 
 class FindRow(QWidget):
@@ -1072,6 +1750,8 @@ class EmptyState(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(12)
         lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.mascot = MascotSprite(owner, "wave", 220)
+        lay.addWidget(self.mascot, alignment=Qt.AlignmentFlag.AlignCenter)
         self.label = QLabel()
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.label.setFont(font("body", 14))
@@ -1095,6 +1775,8 @@ class EmptyState(QWidget):
         self.label.setText("书架还是空的" if empty_library else "没有符合条件的作品")
         self.add_button.setVisible(empty_library)
         self.clear_button.setVisible(filtered)
+        self.mascot.pose = "wave" if empty_library else "loupe"
+        self.mascot.refresh()
         self.setVisible(empty_library or filtered)
 
     def apply_theme(self):
@@ -1108,13 +1790,24 @@ class Detail(Paper):
         self.work = None
         self.copy_index = 0
         self.aggregate = "unknown"
-        outer = QVBoxLayout(self)
+        self._current_archive_password = None
+        viewport_layout = QVBoxLayout(self)
+        viewport_layout.setContentsMargins(0, 0, 0, 0)
+        self.scroll = QtWidgets.QScrollArea()
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        viewport_layout.addWidget(self.scroll)
+        surface = QWidget()
+        surface.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        outer = QVBoxLayout(surface)
+        outer.setVerticalSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         outer.setContentsMargins(48, 48, 48, 32)
         outer.setSpacing(0)
-        self.back_button = Button(owner, "← 返回", page.close_detail)
+        self.back_button = Button(owner, "← 返回", page.back_detail, variant="secondary")
         self.back_button.setObjectName("detailBack")
-        self.back_button.setFixedHeight(36)
-        self.back_button.setMinimumWidth(90)
+        self.back_button.setFixedHeight(34)
+        self.back_button.setMinimumWidth(88)
         outer.addWidget(self.back_button, 0, Qt.AlignmentFlag.AlignLeft)
         outer.addSpacing(20)
         self.empty_label = QLabel("选一部作品")
@@ -1124,7 +1817,12 @@ class Detail(Paper):
         self.content = QWidget()
         self.content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         outer.addWidget(self.content, 1)
+        self.route_section = DetailRouteSection(self)
+        outer.addWidget(self.route_section)
+        self.discover_section = DetailDiscoverSection(self)
+        outer.addWidget(self.discover_section)
         outer.addStretch(1)
+        self.outer_layout = outer
         grid = QHBoxLayout(self.content)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(44)
@@ -1138,44 +1836,57 @@ class Detail(Paper):
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(0)
         grid.addWidget(right, 1)
-        self.title = WrapLabel(32, owner.theme.roles["ink"], 2, True, "body")
-        self.subtitle = WrapLabel(14, owner.theme.roles["sub"], 1)
+        self.title = WrapLabel(34, owner.theme.roles["ink"], 2, True, "editorial")
+        self.subtitle = SubtitleLabel(14, owner.theme.roles["sub"])
+        self.subtitle.linkActivated.connect(self.activate_link)
         rl.addWidget(self.title)
         rl.addSpacing(4)
         rl.addWidget(self.subtitle)
-        rl.addSpacing(24)
-        # button row
+        rl.addSpacing(22)
+        # button row: primary CTA + calm secondary utilities + divider + quiet ghost actions
         self.start_button = Button(owner, "▶ 开始游戏", self.start_game, primary=True)
         self.start_button.setObjectName("detailStart")
         self.start_button.setFixedHeight(46)
-        self.start_button.setMinimumWidth(190)
-        self.open_button = Button(owner, "打开文件夹", self.open_folder)
+        self.start_button.setMinimumWidth(196)
+        self.open_button = Button(owner, "打开文件夹", self.open_folder, variant="secondary")
         self.open_button.setObjectName("detailOpen")
-        self.open_button.setFixedHeight(46)
-        self.open_button.setMinimumWidth(130)
-        self.saves_button = Button(owner, "存档", self.open_saves)
+        self.open_button.setFixedHeight(38)
+        self.open_button.setMinimumWidth(112)
+        self.saves_button = Button(owner, "存档", self.open_saves, variant="secondary")
         self.saves_button.setObjectName("detailSaves")
-        self.saves_button.setFixedHeight(46)
-        self.find_button = Button(owner, "找资料", self._find)
+        self.saves_button.setFixedHeight(38)
+        self.saves_button.setMinimumWidth(72)
+        self.action_divider = QFrame()
+        self.action_divider.setFrameShape(QFrame.Shape.VLine)
+        self.action_divider.setFixedSize(1, 22)
+        self.action_divider.setStyleSheet(f"color:{owner.theme.roles['line']}")
+        self.find_button = Button(owner, "找资料", self._find, variant="ghost")
         self.find_button.setObjectName("detailFind")
-        self.find_button.setFixedHeight(46)
-        self.find_button.setMinimumWidth(100)
-        self.edit_button = Button(owner, "修改资料", self.edit)
+        self.find_button.setFixedHeight(36)
+        self.find_button.setMinimumWidth(80)
+        self.edit_button = Button(owner, "修改资料", self.edit, variant="ghost")
         self.edit_button.setObjectName("detailEdit")
-        self.edit_button.setFixedHeight(46)
-        self.edit_button.setMinimumWidth(120)
-        self.more_button = DetailMoreButton(owner, "更多    ", self._show_more)
+        self.edit_button.setFixedHeight(36)
+        self.edit_button.setMinimumWidth(92)
+        self.more_button = DetailMoreButton(owner, "更多    ", self._show_more, variant="ghost")
         self.more_button.setObjectName("detailMore")
-        self.more_button.setFixedHeight(46)
-        self.more_button.setMinimumWidth(110)
-        buttons = QHBoxLayout()
-        buttons.setContentsMargins(0, 0, 0, 0)
-        buttons.setSpacing(10)
-        for b in (self.start_button, self.open_button, self.saves_button, self.find_button, self.edit_button, self.more_button):
-            buttons.addWidget(b)
-        buttons.addStretch(1)
-        rl.addLayout(buttons)
-        rl.addSpacing(22)
+        self.more_button.setFixedHeight(36)
+        self.more_button.setMinimumWidth(86)
+        self.buttons = QHBoxLayout()
+        self.buttons.setSpacing(8)
+        for button in (self.start_button, self.open_button, self.saves_button,
+                       self.action_divider, self.find_button, self.edit_button, self.more_button):
+            self.buttons.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.buttons.addStretch(1)
+        rl.addLayout(self.buttons)
+        self.extra_actions = QWidget()
+        self.extra_buttons = QHBoxLayout(self.extra_actions)
+        self.extra_buttons.setContentsMargins(0, 8, 0, 0)
+        self.extra_buttons.setSpacing(8)
+        self.extra_buttons.addStretch(1)
+        self.extra_actions.hide()
+        rl.addWidget(self.extra_actions)
+        rl.addSpacing(20)
         # status + category row
         shelf_row = QHBoxLayout()
         shelf_row.setContentsMargins(0, 0, 0, 0)
@@ -1207,86 +1918,195 @@ class Detail(Paper):
         shelf_row.addWidget(self.category_combo)
         shelf_row.addStretch(1)
         rl.addLayout(shelf_row)
-        rl.addSpacing(22)
-        # three numbers
-        self.stats = QWidget()
+        rl.addSpacing(20)
+        # three numbers framed by hairline rules
+        self.stats = StatsStrip(owner)
         sl = QHBoxLayout(self.stats)
         sl.setContentsMargins(0, 0, 0, 0)
         sl.setSpacing(0)
         self.stat_values = {}
+        self.stat_lines = []
         for i, (key, label) in enumerate((("played", "玩过"), ("recent", "最近"), ("added", "加入"))):
             if i:
                 line = QFrame()
                 line.setFrameShape(QFrame.Shape.VLine)
                 line.setStyleSheet(f"color:{owner.theme.roles['line']}")
+                self.stat_lines.append(line)
                 sl.addWidget(line)
             block = QWidget()
             bl = QVBoxLayout(block)
-            bl.setContentsMargins(28 if i else 0, 0, 28, 0)
+            bl.setContentsMargins(28 if i else 0, 12, 28, 12)
             bl.setSpacing(2)
             value = QLabel("—")
-            value.setFont(font("body", 20, True))
+            value.setFont(font("mono", 21, True))
             text = QLabel(label)
-            text.setFont(font("body", 12))
+            text.setFont(font("body", 11.5))
             bl.addWidget(value)
             bl.addWidget(text)
             sl.addWidget(block)
             self.stat_values[key] = (value, text)
         sl.addStretch(1)
         rl.addWidget(self.stats)
-        rl.addSpacing(24)
+        rl.addSpacing(22)
+        lower_row = QHBoxLayout()
+        lower_row.setSpacing(24)
+        description = QVBoxLayout()
+        description.setSpacing(0)
+        lower_row.addLayout(description, 1)
+        # Reserve horizontal room in the scrolling content for the fixed sprite.
+        self.mascot_space = QWidget()
+        lower_row.addWidget(self.mascot_space)
+        self.mascot = MascotSprite(owner, "stand", 300, self, clip_bottom=True)
+        rl.addLayout(lower_row, 1)
         self.summary = WrapLabel(14, "#CFCAC3", 12)
-        rl.addWidget(self.summary)
-        rl.addSpacing(14)
+        description.addWidget(self.summary)
+        description.addSpacing(14)
         self.facts = DetailFacts(self)
         self.facts.hide()
-        rl.addWidget(self.facts)
+        description.addWidget(self.facts)
         self.links_label = QLabel()
         self.links_label.setFont(font("body", 12.5))
         self.links_label.setTextFormat(Qt.TextFormat.RichText)
         self.links_label.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
         self.links_label.linkActivated.connect(self.activate_link)
-        rl.addWidget(self.links_label)
+        description.addWidget(self.links_label)
         self.notes = WrapLabel(12.5, owner.theme.roles["faint"], 1)
-        rl.addWidget(self.notes)
+        description.addWidget(self.notes)
         self.path = QLabel()
         self.path.setFont(font("mono", 12))
         self.path.setTextFormat(Qt.TextFormat.RichText)
-        rl.addWidget(self.path)
+        description.addWidget(self.path)
+        self.archive_pw_row = QWidget()
+        self.archive_pw_row.setObjectName("detailArchivePasswordRow")
+        pw_lay = QHBoxLayout(self.archive_pw_row)
+        pw_lay.setContentsMargins(0, 4, 0, 4)
+        pw_lay.setSpacing(8)
+        self.archive_pw_label = QLabel()
+        self.archive_pw_label.setObjectName("detailArchivePassword")
+        self.archive_pw_label.setFont(font("body", 12))
+        self.archive_pw_label.setTextFormat(Qt.TextFormat.RichText)
+        self.archive_pw_copy = Button(owner, "复制", self._copy_archive_password, variant="secondary")
+        self.archive_pw_copy.setObjectName("detailCopyPassword")
+        self.archive_pw_copy.setMinimumHeight(24)
+        self.archive_pw_copy.setFixedHeight(24)
+        self.archive_pw_copy.setMinimumWidth(52)
+        pw_lay.addWidget(self.archive_pw_label)
+        pw_lay.addWidget(self.archive_pw_copy)
+        pw_lay.addStretch(1)
+        self.archive_pw_row.hide()
+        description.addWidget(self.archive_pw_row)
         self.copy_folders = QLabel()
         self.copy_folders.setObjectName("detailCopyFolders")
         self.copy_folders.setFont(font("body", 11.5))
         self.copy_folders.setTextFormat(Qt.TextFormat.RichText)
         self.copy_folders.setWordWrap(True)
-        rl.addWidget(self.copy_folders)
+        description.addWidget(self.copy_folders)
         self.location = QLabel()
         self.location.setObjectName("detailLocation")
         self.location.setFont(font("body", 12))
-        rl.addWidget(self.location)
-        rl.addStretch(1)
+        description.addWidget(self.location)
+        self.translation_label = QLabel()
+        self.translation_label.setObjectName("detailTranslation")
+        self.translation_label.setFont(font("body", 12))
+        self.translation_label.setTextFormat(Qt.TextFormat.RichText)
+        self.translation_label.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        self.translation_label.setOpenExternalLinks(False)
+        self.translation_label.setWordWrap(True)
+        self.translation_label.linkActivated.connect(self.activate_link)
+        self.translation_label.hide()
+        description.addWidget(self.translation_label)
+        description.addStretch(1)
         self.find_row = FindRow(self)
         self.find_row.hide()
         self.more_menu = QMenu(self)
         self.adv = None
+        self.scroll.setWidget(surface)
+        surface.setAutoFillBackground(False)
         self.apply_theme()
         self.set_work(None)
+
+    def refresh_mascot(self):
+        self.mascot.refresh(self.work is not None and self.owner.width() >= 1100)
+        visible = not self.mascot.isHidden()
+        self.mascot_space.setVisible(visible)
+        if visible:
+            self.mascot_space.setFixedWidth(self.mascot.width())
+            right_margin = self.outer_layout.contentsMargins().right()
+            self.mascot.move(self.width() - right_margin - self.mascot.width(),
+                             self.height() - self.mascot.height())
+        if hasattr(self, "route_section"):
+            self.route_section.set_right_reserve(self.mascot.width() + 16 if visible else 0)
+        if hasattr(self, "discover_section"):
+            self.discover_section.set_right_reserve(self.mascot.width() + 16 if visible else 0)
+        last = self.outer_layout.count() - 1
+        stretch = int(not visible)
+        if self.outer_layout.stretch(last) != stretch:
+            self.outer_layout.setStretch(last, stretch)
+
+    def _fit_actions(self):
+        compact = self.owner.width() < 1200
+        if hasattr(self, "action_divider"):
+            self.action_divider.setVisible(not compact)
+        if compact == (not self.extra_actions.isHidden()):
+            return
+        destination = self.extra_buttons if compact else self.buttons
+        for button in (self.find_button, self.edit_button, self.more_button):
+            destination.insertWidget(destination.count() - 1, button)
+        self.extra_actions.setVisible(compact)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._fit_actions()
+        self.refresh_mascot()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_actions()
+        self.refresh_mascot()
 
     def paintEvent(self, event):
         t = self.owner.theme
         p = QPainter(self)
         p.fillRect(self.rect(), t.color("paper"))
+        p.save()
+        if t.name in ("media", "sakura"):
+            p.setOpacity(0.055)
+            p.fillRect(self.rect(), QBrush(asset("texture/washi-night.jpg").scaledToWidth(420)))
+        else:
+            p.setOpacity(0.13 if t.name == "day" else 0.18)
+            p.fillRect(self.rect(), QBrush(asset(f"texture/washi-{t.name}.jpg").scaledToWidth(420)))
+        p.restore()
         work = self.work
         if work is not None:
             cache = self.library_page.cache
             if cache.has_cover(work.id):
-                c = ambient_color(cache.get(work.id).toImage())
-                if c is not None:
-                    g = QLinearGradient(0, 0, 0, 420)
-                    top = QColor(c.red(), c.green(), c.blue(), 66)
-                    bottom = QColor(c.red(), c.green(), c.blue(), 0)
-                    g.setColorAt(0, top)
-                    g.setColorAt(1, bottom)
-                    p.fillRect(QRect(0, 0, self.width(), 420), QBrush(g))
+                hero_h = min(460, self.height())
+                backdrop = cache.get_blurred_hero(work.id)
+                if not backdrop.isNull() and hero_h > 0:
+                    p.save()
+                    p.setClipRect(QRect(0, 0, self.width(), hero_h))
+                    p.setOpacity(0.36 if t.name != "day" else 0.20)
+                    ratio = max(self.width() / backdrop.width(), hero_h / backdrop.height())
+                    bw, bh = backdrop.width() * ratio, backdrop.height() * ratio
+                    p.drawPixmap(QRectF((self.width() - bw) / 2, (hero_h - bh) / 2, bw, bh),
+                                 backdrop, QRectF(backdrop.rect()))
+                    p.restore()
+                paper = t.color("paper")
+                g = QLinearGradient(0, 0, 0, hero_h)
+                g.setColorAt(0.0, QColor(paper.red(), paper.green(), paper.blue(), 35))
+                g.setColorAt(0.45, QColor(paper.red(), paper.green(), paper.blue(), 135))
+                g.setColorAt(1.0, QColor(paper.red(), paper.green(), paper.blue(), 255))
+                p.fillRect(QRect(0, 0, self.width(), hero_h), QBrush(g))
+        if hasattr(self, "mascot") and self.mascot.isVisible():
+            center = QPointF(self.mascot.geometry().center())
+            radius = max(self.mascot.width(), self.mascot.height()) * 0.72
+            halo = QRadialGradient(center, radius)
+            beni = t.color("beni")
+            seal = t.color("seal")
+            halo.setColorAt(0.0, QColor(beni.red(), beni.green(), beni.blue(), 34))
+            halo.setColorAt(0.55, QColor(seal.red(), seal.green(), seal.blue(), 16))
+            halo.setColorAt(1.0, QColor(beni.red(), beni.green(), beni.blue(), 0))
+            p.fillRect(QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2), QBrush(halo))
 
     def _find(self):
         if self.work:
@@ -1337,18 +2157,27 @@ class Detail(Paper):
     def apply_theme(self):
         t = self.owner.theme
         self.empty_label.setStyleSheet(f"color:{t.roles['sub']}; background:transparent")
+        self.title.setFont(font("editorial", 34, True))
         self.title.setStyleSheet(f"color:{t.roles['ink']}; background:transparent")
         self.subtitle.setStyleSheet(f"color:{t.roles['sub']}; background:transparent")
         self.summary.setStyleSheet(f"color:{t.roles['sub']}; background:transparent")
         self.notes.setStyleSheet(f"color:{t.roles['faint']}; background:transparent")
         self.path.setStyleSheet(f"color:{t.roles['faint']}; background:transparent")
+        self.archive_pw_label.setStyleSheet(f"color:{t.roles['sub']}; background:transparent")
         self.copy_folders.setStyleSheet(f"color:{t.roles['sub']}; background:transparent")
         self.location.setStyleSheet(f"color:{t.roles['sub']}; background:transparent")
+        self.translation_label.setStyleSheet(f"color:{t.roles['sub']}; background:transparent")
+        if hasattr(self, "action_divider"):
+            self.action_divider.setStyleSheet(f"color:{t.roles['line']}")
+        for line in getattr(self, "stat_lines", ()):
+            line.setStyleSheet(f"color:{t.roles['line']}")
         for value, label in self.stat_values.values():
             value.setStyleSheet(f"color:{t.roles['ink']}; background:transparent")
             label.setStyleSheet(f"color:{t.roles['sub']}; background:transparent")
         self.find_row.apply_theme()
         self.links_label.setStyleSheet(f"color:{t.roles['sub']}; background:transparent")
+        self.route_section.apply_theme()
+        self.discover_section.apply_theme()
         self.update_facts()
 
     def current_copy(self):
@@ -1362,6 +2191,7 @@ class Detail(Paper):
         self.open_button.setEnabled(bool(work and work.copies))
         self.content.setVisible(bool(work))
         self.empty_label.setVisible(not work)
+        self.refresh_mascot()
         writable = self.library_page.writable()
         self.find_button.setEnabled(writable)
         self.edit_button.setEnabled(writable)
@@ -1372,6 +2202,8 @@ class Detail(Paper):
         self._sync_shelf_controls()
         self.hero.update()
         self.update_facts()
+        if not same:
+            self.scroll.verticalScrollBar().setValue(0)
         if work is not None:
             # Reached both from a card click and from keyboard selection while
             # the detail page is current.  The page throttles per work and
@@ -1393,7 +2225,7 @@ class Detail(Paper):
                                  lambda: self.owner.hide_works([work.id], not work.hidden))
         self.more_menu.addAction("检查文件", lambda: self.owner.check_files([work.id]))
         allowed = bool(self.owner.lib) and not self.owner.lib.readonly \
-            and not self.owner.screenshot_mode and self.owner.tracker is None
+            and not self.owner.screenshot_mode and not self.owner.is_work_playing(work.id)
         locations = [self.library_page.copy_storage.get(cp.id) for cp in work.copies]
         locations = [item.location for item in locations if item is not None]
         cold_action = self.more_menu.addAction("冷藏到机械盘…", lambda: self.owner.cold_works([work.id]))
@@ -1431,12 +2263,16 @@ class Detail(Paper):
                   "游戏文件夹已失效" if cp.availability == "missing" else "")
         self.saves_button.setEnabled(not reason)
         self.saves_button.setToolTip(reason)
-        playing = self.owner.tracker is not None
-        # Re-assert the 46px height: showing the stacked page re-polishes the
-        # QPushButton stylesheet, which can otherwise restore Button's 36px min.
-        for b in (self.start_button, self.open_button, self.saves_button, self.find_button, self.edit_button, self.more_button):
-            b.setMinimumHeight(46)
-            b.setFixedHeight(46)
+        playing = bool(self.work and self.owner.is_work_playing(self.work.id))
+        # Re-assert tiered heights after stacked page re-polish.
+        self.start_button.setMinimumHeight(46)
+        self.start_button.setFixedHeight(46)
+        for b in (self.open_button, self.saves_button):
+            b.setMinimumHeight(38)
+            b.setFixedHeight(38)
+        for b in (self.find_button, self.edit_button, self.more_button):
+            b.setMinimumHeight(36)
+            b.setFixedHeight(36)
         self.start_button.setText("游戏中" if playing else "▶ 开始游戏")
         archive = bool(cp and cp.kind == "archive")
         deleted = bool(self.work and self.library_page.location_of(self.work.id) == "已删除")
@@ -1483,11 +2319,15 @@ class Detail(Paper):
             self.links_label.hide()
             for value, _ in self.stat_values.values():
                 value.setText("—")
-            for widget in (self.summary, self.notes, self.path, self.copy_folders):
+            for widget in (self.summary, self.notes, self.path, self.archive_pw_row, self.copy_folders):
                 widget.hide()
+            self._current_archive_password = None
             self.location.hide()
+            self.translation_label.hide()
             self.title.set_full_text("")
             self.subtitle.set_full_text("")
+            self.route_section.set_work(None)
+            self.discover_section.set_work(None)
             return
         page = self.library_page
         t = self.owner.theme
@@ -1508,7 +2348,19 @@ class Detail(Paper):
         else:
             subtitle = brand
         self.title.set_full_text(work.title)
-        self.subtitle.set_full_text(subtitle)
+        wm = page.metas.get(work.id, meta.WorkMeta(work.id, (), ()))
+        brand_ids = [bid for bid in wm.brand_ids if bid in page.brands]
+        accent = t.roles["ai"] if t.name == "day" else t.roles["beni"]
+        if brand_ids:
+            brand_html = "、".join(
+                f'<a style="color:{accent};text-decoration:none" href="brandpage:{bid}">'
+                f'{html_mod.escape(page.brands[bid].name)}</a>'
+                for bid in brand_ids
+            )
+            subtitle_html = f"{brand_html} · {html_mod.escape(release)}" if release else brand_html
+            self.subtitle.set_rich_text(subtitle_html, subtitle)
+        else:
+            self.subtitle.set_full_text(subtitle)
         lines.append("副标题：" + subtitle)
         if release:
             lines.append("发售：" + release)
@@ -1554,6 +2406,7 @@ class Detail(Paper):
                           f'{html_mod.escape(shown_path)}')
         checked = f"\n检查：{cp.checked_at or '未检查'} · {STATUS_TEXT[cp.availability]}" if cp else ""
         self.path.setToolTip(path + checked)
+        self._update_archive_password(cp)
         folder_lines = []
         for i, copy in enumerate(work.copies, 1):
             name = self.library_page.copy_folder_name(copy)
@@ -1576,21 +2429,109 @@ class Detail(Paper):
             self.location.show()
         else:
             self.location.hide()
+        self._update_translation_info(cp)
         lines.append(prefix + path)
         self.facts.setText("\n".join(lines))
+        self.route_section.set_work(work)
+        self.discover_section.set_work(work)
+        self.refresh_mascot()
         self.hero.update()
+
+    def _update_archive_password(self, cp):
+        if cp is None or cp.kind != "archive":
+            self._current_archive_password = None
+            self.archive_pw_row.hide()
+            return
+        arch_row = self.library_page.copy_archives.get(cp.id)
+        if arch_row is None or not arch_row.password:
+            self._current_archive_password = None
+            self.archive_pw_row.hide()
+            return
+        t = self.owner.theme
+        self._current_archive_password = arch_row.password
+        suffix = (
+            f'<span style="color:{t.roles["faint"]}">（推测）</span>'
+            if arch_row.password_source == "guess"
+            else ""
+        )
+        self.archive_pw_label.setText(f"解压密码：{html_mod.escape(arch_row.password)}{suffix}")
+        self.archive_pw_row.show()
+
+    def _copy_archive_password(self):
+        if not self._current_archive_password:
+            return
+        QApplication.clipboard().setText(self._current_archive_password)
+        self.owner.status.idle("已复制密码")
+
+    def _update_translation_info(self, cp):
+        if cp is None or cp.kind != "folder":
+            self.translation_label.hide()
+            return
+        page = self.library_page
+        t = self.owner.theme
+        accent = t.roles["ai"] if t.name == "day" else t.roles["beni"]
+        trans = page.copy_translations.get(cp.id)
+        mode = trans.mode if trans is not None else "off"
+        mode_text = translation.MODE_LABELS.get(mode, "关闭")
+        parts = [f"翻译：{html_mod.escape(mode_text)}"]
+        engine_info = page.engine_cache.get(cp.path)
+        if engine_info is not None:
+            parts.append(f"引擎：{html_mod.escape(engine_info.name)}（{html_mod.escape(engine_info.method_label)}）")
+        elif cp.path not in page.engine_pending and hasattr(self.owner, "check_copy_engine"):
+            if cp.availability != "missing":
+                page.engine_pending.add(cp.path)
+                requested_path = cp.path
+
+                def _engine_done(info, p=requested_path):
+                    page.engine_pending.discard(p)
+                    page.engine_cache[p] = info
+                    cur = self.current_copy()
+                    if self.work is not None and cur is not None and cur.path == p:
+                        self._update_translation_info(cur)
+
+                if not self.owner.check_copy_engine(requested_path, _engine_done):
+                    page.engine_pending.discard(requested_path)
+        if trans is not None and trans.note:
+            parts.append(f"备忘：{html_mod.escape(trans.note)}")
+        links = []
+        if self.library_page.writable():
+            links.append(f'<a style="color:{accent};text-decoration:none" href="launchopts:">启动设置</a>')
+        tr_cfg = getattr(self.owner, "settings", None)
+        tr_data = tr_cfg.data.get("translator", {}) if tr_cfg is not None else {}
+        if tr_data.get("enabled") is True and str(tr_data.get("exe_path") or "").strip():
+            links.append(f'<a style="color:{accent};text-decoration:none" href="companion:">打开翻译伴侣</a>')
+        line = " · ".join(parts) + ((" · " + " · ".join(links)) if links else "")
+        self.translation_label.setText(line)
+        self.translation_label.setToolTip(engine_info.guidance if engine_info is not None else "")
+        self.translation_label.show()
 
     def activate_link(self, href):
         try:
             kind, item_id = href.split(':', 1)
             if kind == 'find' and self.work:
                 self.owner.open_find(self.work.id)
+            elif kind == 'launchopts' and self.work:
+                cp = self.current_copy()
+                self.owner.launch_settings(self.work.id, cp.id if cp else None)
+            elif kind == 'companion':
+                if hasattr(self.owner, 'launch_companion_manual'):
+                    self.owner.launch_companion_manual()
             elif kind == 'site' and self.work:
                 sid = self.library_page.links.get(self.work.id, {}).get(item_id)
                 if sid:
                     self.owner.open_external(records.site_url(item_id, sid))
-            if kind in ('brand', 'tag'):
-                self.library_page.set_meta_state(kind, int(item_id), 'in')
+            elif kind == 'brandpage':
+                bid = int(item_id)
+                if hasattr(self.owner, 'show_brands'):
+                    self.owner.show_brands(bid)
+                else:
+                    self.library_page.focus_meta('brand', bid)
+                    if self.library_page.detail_open():
+                        self.library_page.close_detail()
+            elif kind in ('brand', 'tag'):
+                self.library_page.focus_meta(kind, int(item_id))
+                if self.library_page.detail_open():
+                    self.library_page.close_detail()
         except (ValueError, TypeError):
             return
 
@@ -1624,10 +2565,18 @@ class LibraryPage(QWidget):
         self.filter_name = "全部"
         self.segment_counts = {name: 0 for name in SEGMENTS}
         self.shelves = {}
+        self.discover = recommend.empty_snapshot()
+        self.rec_index = None
+        self.routes = {}
+        self._detail_history = []
         self.category_name = "全部"
         self.status_name = "全部"
         self.location_name = "全部"
         self.copy_storage = {}
+        self.copy_translations = {}
+        self.copy_archives = {}
+        self.engine_cache = {}
+        self.engine_pending = set()
         self.locations = {}
         self.sources = {}
         self.folder_buttons = {}
@@ -1637,25 +2586,30 @@ class LibraryPage(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        # Page 0 holds the wall (sidebar + toolbar + shelf); page 1 is the
-        # full-page detail.  Only one of them is visible at a time.
+        # Page 0 holds the wall (floating sidebar + floating main canvas); page 1 is
+        # the full-page detail.  Only one of them is visible at a time.
         self.pages = QStackedWidget()
         self.pages.setObjectName("libraryPages")
-        wall_page = QWidget()
+        wall_page = FrameSurface(owner)
         wall_lay = QHBoxLayout(wall_page)
-        wall_lay.setContentsMargins(0, 0, 0, 0)
-        wall_lay.setSpacing(0)
-        main = QWidget()
+        wall_lay.setContentsMargins(10, 4, 10, 10)
+        wall_lay.setSpacing(10)
+        main = FloatingCanvas(owner)
         ml = QVBoxLayout(main)
         ml.setContentsMargins(0, 0, 0, 0)
         ml.setSpacing(0)
-        # 52px filter line: segment switch, ghost filter, batch link, sort.
-        filter_bar = Paper(owner)
+        # 54px top editorial bar inside the floating canvas.
+        filter_bar = QWidget()
         filter_bar.setObjectName("filterBar")
-        filter_bar.setFixedHeight(52)
+        filter_bar.setFixedHeight(54)
         bar = QHBoxLayout(filter_bar)
-        bar.setContentsMargins(24, 8, 24, 8)
-        bar.setSpacing(6)
+        bar.setContentsMargins(18, 8, 18, 8)
+        bar.setSpacing(8)
+        self.view_title = QLabel("全部蔵書")
+        self.view_title.setObjectName("wallViewTitle")
+        self.view_title.setFont(font("editorial", 17, True))
+        bar.addWidget(self.view_title)
+        bar.addSpacing(4)
         self.segment_bar = SegmentBar(owner, self)
         self.heading = QLabel("")
         self.heading.hide()  # legacy probe target: the COLLECTION title is gone
@@ -1669,6 +2623,8 @@ class LibraryPage(QWidget):
         self.batch_link.hide()
         bar.addWidget(self.batch_link)
         bar.addStretch(1)
+        self.aspect_toggle = AspectToggle(owner, self)
+        bar.addWidget(self.aspect_toggle)
         self.order = QComboBox()
         self.order.setObjectName("orderCombo")
         self.order.addItems(["加入顺序", "标题", "最近游玩"])
@@ -1692,24 +2648,26 @@ class LibraryPage(QWidget):
         bar.addWidget(self.order_dir)
         ml.addWidget(filter_bar)
         # Extra filter row, hidden by default; it stays a descendant of the page.
-        self.filter_row = Paper(owner)
+        self.filter_row = QWidget()
         self.filter_row.setObjectName("filterRow")
         self.filter_row.setFixedHeight(46)
         row = QHBoxLayout(self.filter_row)
-        row.setContentsMargins(24, 4, 24, 4)
+        row.setContentsMargins(18, 4, 18, 4)
         row.setSpacing(8)
         self.brand_button = MetaButton(owner, lambda: self.brand_popover.show_for_button())
         self.tag_button = MetaButton(owner, lambda: self.tag_popover.show_for_button())
+        self.filter_row_labels = []
         for label, button in (('品牌', self.brand_button), ('标签', self.tag_button)):
             word = QLabel(label)
             word.setFont(font('body', 11))
             word.setStyleSheet(f"color:{owner.theme.roles['sub']}; background:transparent")
+            self.filter_row_labels.append(word)
             row.addWidget(word)
             row.addWidget(button)
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.VLine)
-        sep.setStyleSheet(f"color:{owner.theme.roles['line']}")
-        row.addWidget(sep)
+        self.filter_row_sep = QFrame()
+        self.filter_row_sep.setFrameShape(QFrame.Shape.VLine)
+        self.filter_row_sep.setStyleSheet(f"color:{owner.theme.roles['line']}")
+        row.addWidget(self.filter_row_sep)
         self.state_buttons = {}
         for label, name in STATE_CHIPS:
             b = GhostButton(owner, label, lambda checked=False, n=name: self._toggle_state(n))
@@ -1723,21 +2681,27 @@ class LibraryPage(QWidget):
         self.cond_layout = FlowLayout(self.cond_bar)
         self.cond_layout.setContentsMargins(12, 5, 8, 5)
         ml.addWidget(self.cond_bar)
-        shelf = Paper(owner)
+        shelf = QWidget()
         self.shelf = shelf
         sl = QVBoxLayout(shelf)
-        sl.setContentsMargins(24, 6, 24, 24)
-        sl.setSpacing(0)
+        sl.setContentsMargins(14, 6, 14, 16)
+        sl.setSpacing(6)
+        self.archive_hint = ArchiveSearchHint(owner, self._jump_to_archives_search, shelf)
+        sl.addWidget(self.archive_hint)
         self.view = ShelfView(self)
         self.view.setModel(self.model)
-        self.view.setItemDelegate(CoverDelegate(self))
+        delegate = CoverDelegate(self)
+        init_aspect = owner.settings.data.get("wall_aspect", "portrait") if hasattr(owner, "settings") else "portrait"
+        delegate.aspect_mode = "wide" if init_aspect == "wide" else "portrait"
+        self.aspect_toggle.sync(delegate.aspect_mode)
+        self.view.setItemDelegate(delegate)
         self.view.setViewMode(QListView.ViewMode.IconMode)
         self.view.setResizeMode(QListView.ResizeMode.Adjust)
         self.view.setMovement(QListView.Movement.Static)
         self.view.setUniformItemSizes(True)
         self.view.setGridSize(QSize(172, 292))
-        self.view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.view.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.view.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.view.customContextMenuRequested.connect(self.context_menu)
         self.view.selectionModel().selectionChanged.connect(self.selection_changed)
@@ -1784,7 +2748,7 @@ class LibraryPage(QWidget):
     def detail_open(self):
         return self.pages.currentIndex() == 1
 
-    def open_detail(self, wid=None):
+    def open_detail(self, wid=None, *, push_history=False):
         if wid is None:
             current = self.view.currentIndex()
             w = current.data(Qt.ItemDataRole.UserRole) if current.isValid() else None
@@ -1792,15 +2756,35 @@ class LibraryPage(QWidget):
                 return
             wid = w.id
         if wid in self.details:
+            if push_history and self.detail_open() and self.detail.work is not None and self.detail.work.id != wid:
+                self._detail_history.append(self.detail.work.id)
+            elif not push_history:
+                self._detail_history.clear()
             summary = next((w for w in self.works if w.id == wid), None)
             aggregate = summary.availability if summary is not None else "unknown"
             # Make the detail page current first: set_work uses detail_open() to
             # decide whether this is a real detail visit (not a startup refresh).
             self.pages.setCurrentIndex(1)
+            self.detail.back_button.setText("← 返回上一部" if self._detail_history else "← 返回")
             self.detail.set_work(self.details[wid], aggregate)
             self.detail.update_start()  # re-assert 46px height after the page re-polish
 
+    def back_detail(self):
+        while self._detail_history:
+            prev_id = self._detail_history.pop()
+            if prev_id in self.details:
+                summary = next((w for w in self.works if w.id == prev_id), None)
+                aggregate = summary.availability if summary is not None else "unknown"
+                self.pages.setCurrentIndex(1)
+                self.detail.back_button.setText("← 返回上一部" if self._detail_history else "← 返回")
+                self.detail.set_work(self.details[prev_id], aggregate)
+                self.detail.update_start()
+                return
+        self.close_detail()
+
     def close_detail(self):
+        self._detail_history.clear()
+        self.detail.back_button.setText("← 返回")
         self.pages.setCurrentIndex(0)
 
     def request_work_check(self, work_id):
@@ -1864,47 +2848,71 @@ class LibraryPage(QWidget):
         self.sidebar.setObjectName("wallSidebar")
         self.sidebar.setFixedWidth(200)
         lay = QVBoxLayout(self.sidebar)
-        lay.setContentsMargins(12, 14, 12, 14)
-        lay.setSpacing(2)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(6)
+
+        self.resume_card = MiniResumeCard(self, self.sidebar)
+        lay.addWidget(self.resume_card)
+
+        self.sidebar_section_labels = []
 
         def section(text):
             label = QLabel(text)
-            label.setFont(font("body", 11))
-            label.setStyleSheet(f"color:{self.owner.theme.roles['faint']}; background:transparent")
+            label.setFont(font("body", 10.5))
+            label.setStyleSheet(f"color:{self.owner.theme.roles['faint']}; background:transparent; padding-left:4px;")
+            self.sidebar_section_labels.append(label)
             lay.addWidget(label)
-            lay.addSpacing(4)
 
         section("分类")
+        cat_box = QWidget()
+        cat_lay = QVBoxLayout(cat_box)
+        cat_lay.setContentsMargins(0, 0, 0, 0)
+        cat_lay.setSpacing(2)
+        cat_icons = {"全部": "all", "日系": "jp", "同人": "doujin", "欧美": "west", "其他": "other", "未分类": "other"}
         self.category_buttons = {}
         for key in ("全部", *shelf.CATEGORIES, "未分类"):
-            b = SideButton(self.owner, key)
+            b = SideButton(self.owner, key, icon_kind=cat_icons.get(key, "other"))
             b.clicked.connect(lambda checked=False, n=key: self.set_category_filter(n))
             self.category_buttons[key] = b
-            lay.addWidget(b)
-        lay.addSpacing(14)
+            cat_lay.addWidget(b)
+        lay.addWidget(cat_box)
+
         section("状态")
         self.status_buttons = {}
         dots = {"想玩": "status_want", "在玩": "status_playing", "玩过": "status_done",
                 "不玩了": "status_dropped", "未标记": "line"}
-        for key in (*shelf.STATUSES, "未标记"):
-            b = SideButton(self.owner, key, dot_role=dots[key])
+        tile_grid_holder = QWidget()
+        tile_grid = QGridLayout(tile_grid_holder)
+        tile_grid.setContentsMargins(0, 0, 0, 0)
+        tile_grid.setSpacing(5)
+        for idx, key in enumerate(shelf.STATUSES):
+            b = StatusTileButton(self.owner, key, dots[key])
             b.clicked.connect(lambda checked=False, n=key: self._status_button_clicked(n))
             self.status_buttons[key] = b
-            lay.addWidget(b)
-        lay.addSpacing(14)
+            tile_grid.addWidget(b, idx // 2, idx % 2)
+        lay.addWidget(tile_grid_holder)
+        unmarked = SideButton(self.owner, "未标记", dot_role=dots["未标记"], compact=True)
+        unmarked.clicked.connect(lambda checked=False, n="未标记": self._status_button_clicked(n))
+        self.status_buttons["未标记"] = unmarked
+        lay.addWidget(unmarked)
+
         section("位置")
+        self.loc_chip_flow = ChipFlow(180, spacing=5)
         self.location_buttons = {}
         for key in ("全部", *storage.LOCATIONS):
-            b = SideButton(self.owner, key)
+            b = LocationChip(self.owner, key, parent=self.loc_chip_flow)
             b.clicked.connect(lambda checked=False, n=key: self.set_location_filter(n))
             self.location_buttons[key] = b
-            lay.addWidget(b)
-        self.folder_box = QWidget()
-        self.folder_layout = QVBoxLayout(self.folder_box)
-        self.folder_layout.setContentsMargins(0, 0, 0, 0)
-        self.folder_layout.setSpacing(2)
+            self.loc_chip_flow.flow.addWidget(b)
+        self.loc_chip_flow.update_height()
+        lay.addWidget(self.loc_chip_flow)
+
+        self.folder_box = ChipFlow(180, spacing=5)
+        self.folder_layout = self.folder_box.flow
         lay.addWidget(self.folder_box)
         lay.addStretch(1)
+        self.shiori_bookplate = ShioriBookplate(self.owner, self.sidebar)
+        lay.addWidget(self.shiori_bookplate)
 
     def _status_button_clicked(self, name):
         self.set_status_filter("全部" if self.status_name == name else name)
@@ -1926,7 +2934,7 @@ class LibraryPage(QWidget):
         return row.status if row is not None else None
 
     def _refresh_sidebar(self):
-        visible = [w for w in self.works if not w.hidden]
+        visible = [w for w in self.works if not w.hidden and not is_packed_only(w)]
         cats = [self.category_of(w.id) for w in visible]
         stats = [self.status_of(w.id) for w in visible]
         locs = [self.location_of(w.id) for w in visible]
@@ -1948,14 +2956,42 @@ class LibraryPage(QWidget):
         self.location_buttons["全部"].set_count(sum(location != "已删除" for location in locs))
         for key in storage.LOCATIONS:
             self.location_buttons[key].set_count(locs.count(key))
+        self.loc_chip_flow.update_height()
         for sid, b in self.folder_buttons.items():
             b.set_count(folder_counts.get(sid, 0))
+        self.folder_box.update_height()
         for key, b in self.category_buttons.items():
             b.setChecked(key == self.category_name)
         for key, b in self.status_buttons.items():
             b.setChecked(key == self.status_name)
         for key, b in self.location_buttons.items():
             b.setChecked(key == self.location_name)
+        self._refresh_resume_and_bookplate(visible)
+
+    def _refresh_resume_and_bookplate(self, visible):
+        playing = [w for w in visible if self.status_of(w.id) == "在玩"]
+        pool = playing or [w for w in visible if w.id in self.playtimes and self.playtimes[w.id].total_seconds]
+        resume = None
+        if pool:
+            resume = max(
+                pool,
+                key=lambda w: (
+                    _last_played_instant(self.playtimes[w.id]) if w.id in self.playtimes else datetime.min.replace(tzinfo=timezone.utc),
+                    w.id,
+                ),
+            )
+        if resume is not None:
+            pt = self.playtimes.get(resume.id)
+            dur = play.format_duration(pt.total_seconds) if pt and pt.total_seconds else ""
+            if dur:
+                dur = dur.replace(" 小时 ", "h").replace(" 小时", "h").replace(" 分钟", "m").replace(" 秒", "s").replace(" ", "")
+            rec = Detail.short_date(local_played_date(pt)) if pt else ""
+            sub = " · ".join(x for x in (dur, rec) if x and x != "—") or self.byline(resume)
+            self.resume_card.set_work(resume, sub)
+        else:
+            self.resume_card.set_work(None)
+        bound = sum(bool(self.links.get(w.id)) for w in visible)
+        self.shiori_bookplate.set_counts(bound, len(visible))
 
     def set_category_filter(self, name):
         self.category_name = name
@@ -1984,11 +3020,12 @@ class LibraryPage(QWidget):
             label = (source.label or "").strip() or source_path_tail(source.path, 2)
             if not label:
                 label = source_short_name(source)
-            button = SideButton(self.owner, label)
+            button = LocationChip(self.owner, label, parent=self.folder_box)
             key = folder_key(source.id)
             button.clicked.connect(lambda checked=False, n=key: self.set_location_filter(n))
             self.folder_layout.addWidget(button)
             self.folder_buttons[source.id] = button
+        self.folder_box.update_height()
         self.folder_box.setVisible(bool(self.folder_buttons))
 
     def _copy_folder_ids(self, copy) -> set[int]:
@@ -2089,19 +3126,60 @@ class LibraryPage(QWidget):
             return
         self.owner.start_batch(None)
 
+    def quick_play_work(self, wid: int):
+        if wid not in self.details:
+            return
+        self.owner.start_game(wid, None)
+
+    def set_wall_aspect(self, mode: str):
+        mode = "wide" if mode == "wide" else "portrait"
+        delegate = self.view.itemDelegate()
+        if delegate.aspect_mode != mode:
+            delegate.aspect_mode = mode
+            self.aspect_toggle.sync(mode)
+            self.update_grid()
+            self.view.viewport().update()
+            if not self.owner.screenshot_mode and hasattr(self.owner, "settings"):
+                self.owner.settings.data["wall_aspect"] = mode
+                try:
+                    self.owner.settings.save()
+                except OSError:
+                    pass
+
+    def apply_theme(self):
+        t = self.owner.theme.roles
+        if hasattr(self, "view_title"):
+            self.view_title.setFont(font("editorial", 17, True))
+            self.view_title.setStyleSheet(f"color:{t['ink']}; background:transparent")
+        for lbl in getattr(self, "sidebar_section_labels", ()):
+            lbl.setStyleSheet(f"color:{t['faint']}; background:transparent; padding-left:4px;")
+        for lbl in getattr(self, "filter_row_labels", ()):
+            lbl.setStyleSheet(f"color:{t['sub']}; background:transparent")
+        if hasattr(self, "filter_row_sep"):
+            self.filter_row_sep.setStyleSheet(f"color:{t['line']}")
+        if hasattr(self, "aspect_toggle"):
+            self.aspect_toggle.sync(self.view.itemDelegate().aspect_mode)
+        if hasattr(self, "shiori_bookplate"):
+            self.shiori_bookplate.setVisible(self.owner.show_mascot)
+            self.shiori_bookplate.update()
+        if hasattr(self, "archive_hint"):
+            self.archive_hint.update()
+        self._update_filter_controls()
+
     def update_grid(self):
         delegate = self.view.itemDelegate()
+        min_w, max_w = delegate.min_w(), delegate.max_w()
         # IconMode can reserve scrollbar width even before the scrollbar appears.
         scrollbar = self.view.verticalScrollBar().sizeHint().width()
         available = min(self.view.viewport().width(), self.view.maximumViewportSize().width() - scrollbar) - 4
-        if available < delegate.MIN_W:
+        if available < min_w:
             return
-        columns = max(2, available // (delegate.MIN_W + delegate.GAP_X))
+        columns = max(2, available // (min_w + delegate.GAP_X))
         card_w = available // columns - delegate.GAP_X
-        while card_w > delegate.MAX_W:
+        while card_w > max_w:
             columns += 1
             card_w = available // columns - delegate.GAP_X
-        delegate.card_width = max(delegate.MIN_W, card_w)
+        delegate.card_width = max(min_w, card_w)
         height = delegate.card_height()
         self.view.setGridSize(QSize(delegate.card_width + delegate.GAP_X,
                                     height + delegate.GAP_Y))
@@ -2113,6 +3191,12 @@ class LibraryPage(QWidget):
         return n
 
     def _update_filter_controls(self):
+        if hasattr(self, "view_title"):
+            title = self.status_name if self.status_name != "全部" else (
+                "全部蔵書" if self.category_name == "全部" else self.category_name
+            )
+            self.view_title.setText(title)
+            self.view_title.setStyleSheet(f"color:{self.owner.theme.roles['ink']}; background:transparent")
         for name, b in self.segment_bar.buttons.items():
             display = "缺资料" if name == "未绑定" else name
             b.set_label(f"{display} {self.segment_counts.get(name, 0)}")
@@ -2149,11 +3233,15 @@ class LibraryPage(QWidget):
         self.links = projection[11] if len(projection) > 11 else {}
         self.infos = projection[12] if len(projection) > 12 else {}
         self.shelves = projection[13] if len(projection) > 13 else {}
-        if self.owner.lib is not None:
-            self.copy_storage = storage.list_storage(self.owner.lib)
-            self.locations = storage.work_locations(self.owner.lib)
-        else:
-            self.copy_storage, self.locations = {}, {}
+        self.discover = projection[14] if len(projection) > 14 else recommend.empty_snapshot()
+        self.routes = projection[15] if len(projection) > 15 else {}
+        self.copy_storage = projection[16] if len(projection) > 16 else {}
+        self.copy_translations = projection[17] if len(projection) > 17 else {}
+        self.locations = projection[18] if len(projection) > 18 else {}
+        self.rec_index = projection[19] if len(projection) > 19 else None
+        self.copy_archives = projection[20] if len(projection) > 20 else {}
+        self.engine_cache = {}
+        self.engine_pending = set()
         self.decided_keys = {t.text_key for t in projection[9] if t.decided is not None} if len(projection) > 9 else set()
         for key in self._meta_order:
             valid = (set(self.brands) | {meta.NO_BRAND}) if key.startswith('brands') else set(self.tags)
@@ -2201,14 +3289,21 @@ class LibraryPage(QWidget):
         self.apply_filter()
         self.select_work()
 
+    def _jump_to_archives_search(self):
+        if hasattr(self.owner, "show_archives"):
+            if hasattr(self.owner, "archives_page"):
+                self.owner.archives_page.set_segment("packed_only")
+            self.owner.show_archives(self.search.text())
+
     def apply_filter(self, *args):
-        query = self.search.text().casefold()
+        raw_query = self.search.text()
+        query = raw_query.casefold()
         links = self.links
         playtimes = self.playtimes
         if self.filter_name == "未绑定":
-            base_filter = lambda w: not w.hidden and not links.get(w.id)
+            base_filter = lambda w: not w.hidden and not is_packed_only(w) and not links.get(w.id)
         elif self.filter_name == "最近玩":
-            base_filter = lambda w: not w.hidden and _played_recently(playtimes.get(w.id))
+            base_filter = lambda w: not w.hidden and not is_packed_only(w) and _played_recently(playtimes.get(w.id))
         else:
             base_filter = lambda w: matches_filter(w, self.filter_name, self.metas, self.links)
         def shelf_ok(w):
@@ -2233,7 +3328,8 @@ class LibraryPage(QWidget):
                 return int(self.location_name.split(":", 1)[1]) in self.work_folders(w.id)
             return location == self.location_name
 
-        base = [w for w in self.works if base_filter(w) and shelf_ok(w) and location_ok(w) and
+        wall_works = [w for w in self.works if not is_packed_only(w)]
+        base = [w for w in wall_works if base_filter(w) and shelf_ok(w) and location_ok(w) and
                 (not query or query in self.search_texts.get(w.id, ''))]
         bc, tc = meta.facet_counts((self.metas.get(w.id, meta.WorkMeta(w.id, (), ())) for w in base), self.meta_filter)
         self.brand_popover.refresh(bc)
@@ -2255,6 +3351,29 @@ class LibraryPage(QWidget):
             elif self.order_desc:
                 works.reverse()
         self.model.reset(works)
+        if raw_query.strip():
+            q_fold = raw_query.strip().casefold()
+            packed_matches = 0
+            for w in self.works:
+                if w.hidden or not is_packed_only(w) or self.location_of(w.id) == "已删除":
+                    continue
+                if q_fold in self.search_texts.get(w.id, ""):
+                    packed_matches += 1
+                    continue
+                detail = self.details.get(w.id)
+                if detail and any(
+                    q_fold in re.split(r"[\\/]", cp.path)[-1].casefold()
+                    for cp in detail.copies
+                    if cp.kind == "archive"
+                ):
+                    packed_matches += 1
+            if packed_matches:
+                self.archive_hint.setText(f"还有 {packed_matches} 部只有压缩包，在「压缩包」页")
+                self.archive_hint.show()
+            else:
+                self.archive_hint.hide()
+        else:
+            self.archive_hint.hide()
         empty_library = not self.works
         self.empty_state.set_state(empty_library, not works and not empty_library)
         self.view.setVisible(bool(works))
@@ -2295,6 +3414,32 @@ class LibraryPage(QWidget):
 
     def cycle_meta(self, kind, item_id):
         self.set_meta_state(kind, item_id, {'off': 'in', 'in': 'out', 'out': 'off'}[self.meta_state(kind, item_id)])
+
+    def focus_meta(self, kind: str, item_id: int) -> None:
+        """Reset all filters to default and filter exclusively by one brand or tag."""
+        if kind not in ('brand', 'tag'):
+            raise ValueError(f'Unknown metadata kind: {kind!r}')
+        valid = (set(self.brands) | {meta.NO_BRAND}) if kind == 'brand' else set(self.tags)
+        if item_id not in valid:
+            return
+        was_blocked = self.search.blockSignals(True)
+        try:
+            self.search.clear()
+        finally:
+            self.search.blockSignals(was_blocked)
+        self.filter_name = "全部"
+        self.category_name = "全部"
+        self.status_name = "全部"
+        self.location_name = "全部"
+        for key in self._meta_order:
+            self._meta_order[key] = []
+        prefix = 'brands' if kind == 'brand' else 'tags'
+        self._meta_order[prefix + '_in'] = [item_id]
+        self._sync_meta_filter()
+        self._refresh_sidebar()
+        if self.detail_open():
+            self.close_detail()
+        self.apply_filter()
 
     def clear_meta_filter(self):
         for key in self._meta_order:
@@ -2411,11 +3556,11 @@ class LibraryPage(QWidget):
         opened.setEnabled(cp is not None)
         launch = menu.addAction("开始游戏", lambda: self.owner.start_game(w.id, cp.id if cp else None))
         settings = menu.addAction("启动设置…", lambda: self.owner.launch_settings(w.id, cp.id if cp else None))
-        launch.setEnabled(bool(cp and cp.kind == "folder") and self.owner.tracker is None)
+        launch.setEnabled(bool(cp and cp.kind == "folder") and not self.owner.is_work_playing(w.id))
         settings.setEnabled(bool(cp and cp.kind == "folder"))
         menu.addAction("取消隐藏" if w.hidden else "隐藏", lambda: self.owner.hide_works([w.id], not w.hidden))
         menu.addAction("检查文件", lambda: self.owner.check_files([w.id]))
-        allowed = self.writable() and not self.owner.screenshot_mode and self.owner.tracker is None
+        allowed = self.writable() and not self.owner.screenshot_mode and not self.owner.is_work_playing(w.id)
         locations = [self.copy_storage.get(cp.id) for cp in detail.copies]
         locations = [item.location for item in locations if item is not None]
         cold_action = menu.addAction("冷藏到机械盘…", lambda: self.owner.cold_works([w.id]))
@@ -2428,23 +3573,28 @@ class LibraryPage(QWidget):
         delete_action.setEnabled(allowed and any(location != "已删除" for location in locations))
         ids = self.selected_ids()
         if len(ids) > 1 and w.id in ids:
+            batch_allowed = (
+                self.writable()
+                and not self.owner.screenshot_mode
+                and not any(self.owner.is_work_playing(wid) for wid in ids)
+            )
             action = menu.addAction(f"批量找资料（{len(ids)} 部）", lambda chosen=list(ids): self.owner.start_batch(chosen))
             action.setEnabled(not (self.owner.lib and self.owner.lib.readonly))
             batch_cold = menu.addAction(f"冷藏所选（{len(ids)} 部）…",
                                         lambda chosen=list(ids): self.owner.cold_works(chosen))
-            batch_cold.setEnabled(allowed and any(self.location_of(wid) == "常用" for wid in ids))
+            batch_cold.setEnabled(batch_allowed and any(self.location_of(wid) == "常用" for wid in ids))
             batch_move = menu.addAction(f"移到其他游戏目录（{len(ids)} 部）…",
                                         lambda chosen=list(ids): self.owner.move_works(chosen))
-            batch_move.setEnabled(allowed and any(self.location_of(wid) == "常用" for wid in ids))
+            batch_move.setEnabled(batch_allowed and any(self.location_of(wid) == "常用" for wid in ids))
             batch_delete = menu.addAction(f"删除所选的游戏文件（{len(ids)} 部）…",
                                           lambda chosen=list(ids): self.owner.delete_work_files(chosen))
-            batch_delete.setEnabled(allowed and any(self.location_of(wid) != "已删除" for wid in ids))
+            batch_delete.setEnabled(batch_allowed and any(self.location_of(wid) != "已删除" for wid in ids))
         menu.addSeparator()
         menu.addAction("从书架移除…", lambda: self.owner.remove_work(w.id))
         menu.exec(self.view.viewport().mapToGlobal(pos))
 
 
-class Editor(QDialog):
+class Editor(QtWidgets.QDialog):
     def __init__(self, owner, work, focus_notes=False):
         super().__init__(owner)
         self.owner, self.work = owner, work

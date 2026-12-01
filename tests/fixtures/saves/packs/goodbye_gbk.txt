@@ -1,3 +1,3 @@
 安卓自己找存档位置
 
-C:\Users\用户名\AppData\Roaming\Godot\app_userdata\Goodbye Eternity\saves
+C:\Users\用户名\AppData\Roaming\Godot\app_userdata\Sample Forever\saves

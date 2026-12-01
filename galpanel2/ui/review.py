@@ -421,7 +421,7 @@ class ReviewPage(QWidget):
     def _failed(self, error):
         self.refresh()
         if not isinstance(error, Cancelled):
-            self.owner.notify(str(error))
+            self.owner.notify(str(error), kind="error")
 
     def _item(self, work_id):
         return next((item for item in self.snap.get("items") or [] if item.get("work_id") == work_id), None)

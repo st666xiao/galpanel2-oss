@@ -11,17 +11,38 @@ from .pipeline import run as run_pipeline
 from .pipeline import _read_existing
 
 
+def _copy_path_work_ids(lib_path: str) -> dict[str, int]:
+    """只读映射库里唯一归属的副本路径 -> work_id，避免 --folders 模式把自己当成同编号作品。"""
+    con = hints._connect_readonly(lib_path)
+    try:
+        owners: dict[str, set[int]] = {}
+        for work_id, copy_path in con.execute("SELECT work_id, path FROM copies"):
+            if not copy_path:
+                continue
+            key = os.path.normcase(os.path.abspath(copy_path))
+            owners.setdefault(key, set()).add(int(work_id))
+        return {k: next(iter(v)) for k, v in owners.items() if len(v) == 1}
+    finally:
+        con.close()
+
+
 def _cmd_hints(args) -> int:
     items: list[dict] = []
     if args.library:
         items = hints.collect_library(args.library, only_unbound=not args.all)
     elif args.folders:
+        index = hints.build_number_index(args.index_library) if args.index_library else None
+        path_owners = _copy_path_work_ids(args.index_library) if args.index_library else {}
         with open(args.folders, encoding="utf-8") as fh:
             for lineno, line in enumerate(fh, 1):
                 path = line.strip()
                 if not path:
                     continue
-                items.append(hints.collect_folder(str(lineno), path))
+                item = hints.collect_folder(str(lineno), path)
+                if index is not None:
+                    self_wid = path_owners.get(os.path.normcase(os.path.abspath(path)))
+                    item["same_numbers"] = hints.same_numbers(item["numbers"], index, self_wid)
+                items.append(item)
     else:
         print("hints 需要 --library 或 --folders", file=sys.stderr)
         return 2
@@ -63,7 +84,7 @@ def _cmd_run(args) -> int:
 
     results = run_pipeline(items, args.work, config, searcher=searcher,
                            jobs=max(1, args.jobs), limit=args.limit, progress=progress)
-    data = report.write_report(results, args.work)
+    data = report.write_report(results, args.work, hints=items)
     print(f"共 {len(results)} 部，identified {len(data['identified'])} 部；"
           f"结果在 {args.work}", file=sys.stderr)
     return 0
@@ -86,6 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_hints.add_argument("--library", help="现有 .galdb 路径（只读）")
     p_hints.add_argument("--all", action="store_true", help="包含已绑定的作品")
     p_hints.add_argument("--folders", help="文本文件，每行一个游戏文件夹 / 压缩包路径")
+    p_hints.add_argument("--index-library", help="可选 .galdb 路径，用于 --folders 模式比对库内同编号作品（只读）")
     p_hints.add_argument("--out", required=True, help="输出 hints.jsonl")
     p_hints.set_defaults(func=_cmd_hints)
 

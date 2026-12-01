@@ -38,7 +38,7 @@ def wait(app, window):
 def window(app, tmp_path, monkeypatch):
     monkeypatch.setenv("GALPANEL2_SETTINGS_DIR", str(tmp_path / "settings"))
     w = Window()
-    monkeypatch.setattr(w, "notify", lambda text: setattr(w, "last_message", text))
+    monkeypatch.setattr(w, "notify", lambda text, kind="info": setattr(w, "last_message", text))
     w.show()
     app.processEvents()
     yield w
@@ -111,7 +111,7 @@ def test_filters_search_sort_and_details(window, app, library):
     window.open_library_path(str(library[0]))
     wait(app, window)
     page = window.library_page
-    assert page.counts == {"全部": 3, "最近": 2, "待整理": 3, "压缩包": 1, "不可访问": 1, "隐藏": 1}
+    assert page.counts == {"全部": 2, "最近": 1, "待整理": 2, "不可访问": 1, "隐藏": 1}
     page.set_filter("隐藏")
     assert page.model.rowCount() == 1 and page.model.works[0].hidden
     page.set_filter("全部")
@@ -119,7 +119,7 @@ def test_filters_search_sort_and_details(window, app, library):
     assert [w.title for w in page.model.works] == ["Second story"]
     page.search.clear()
     page.order.setCurrentIndex(1)
-    assert [w.title for w in page.model.works] == ["Archive story", "First story", "Second story"]
+    assert [w.title for w in page.model.works] == ["First story", "Second story"]
     assert all(not w.hidden for w in page.model.works)
     page.set_filter("不可访问")
     assert page.detail.aggregate == "missing"
@@ -170,7 +170,7 @@ def test_settings_atomic_allowed_fields_and_recent_limit(tmp_path, monkeypatch):
     for i in range(10):
         settings.remember(f"C:\\selected\\library{i}.galdb")
     saved = json.loads(settings.path.read_text(encoding="utf-8"))
-    assert set(saved) == {"recent", "theme", "show_mascot", "window_position", "native_frame", "cold_root"}
+    assert set(saved) == {"recent", "theme", "show_mascot", "window_position", "native_frame", "wall_aspect", "show_launch", "motion_posters", "page_buttons", "last_opened", "cold_root", "translator"}
     assert saved["native_frame"] is False
     assert len(saved["recent"]) == 8
     assert [p.name for p in settings.path.parent.iterdir()] == ["settings.json"]
@@ -272,11 +272,12 @@ def test_331_work_virtual_grid_scroll(window, app, tmp_path):
     root = tmp_path / "large fixture"
     root.mkdir()
     for i in range(331):
-        (root / f"Story {i:03d}.zip").write_bytes(b"fixture")
+        (root / f"Story {i:03d}").mkdir()
+        (root / f"Story {i:03d}" / "game.exe").write_bytes(b"game")
     target = tmp_path / "331.galdb"
     with store.create_library(str(target)) as lib:
         sid = r.add_source(lib, str(root))
-        s.commit_scan(lib, s.plan_scan(lib, sid))
+        s.commit_scan(lib, s.plan_scan(lib, sid, min_size_bytes=1))
     window.open_library_path(str(target))
     wait(app, window)
     page = window.library_page

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "galpanel2"
-version = "2.1.0"
+version = "2.2.0"
 description = "蔵書帖：Windows 本地游戏库管理器，提供资料绑定和安全的 AI 调控接口"
 readme = "README.md"
 license = "MIT"
@@ -27,6 +27,7 @@ dev = ["pytest==8.4.2"]
 galpanel2 = "galpanel2.__main__:main"
 galpanel2-agent = "galpanel2.agent.__main__:main"
 galpanel2-mcp = "galpanel2.mcp.__main__:main"
+galpanel2-mcp-live = "galpanel2.mcp_live.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["galpanel2*", "assets"]
@@ -34,7 +35,7 @@ include = ["galpanel2*", "assets"]
 [tool.setuptools.package-data]
 galpanel2 = ["resources/fonts/*", "resources/icons/*.svg", "resources/*.json"]
 "galpanel2.core" = ["schema*.sql"]
-assets = ["SOURCES.md", "bg/*", "jacket/*", "shiori/*", "texture/*"]
+assets = ["SOURCES.md", "bg/*", "jacket/*", "shiori/*", "shiori-v3/*/*.png", "texture/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -212,6 +212,25 @@ def merge_brands(lib, source_id: int, target_id: int) -> None:
         c.execute("UPDATE brand_decisions SET brand_id=? WHERE brand_id=?", (target_id, source_id))
         if lib.schema_version >= 4:
             c.execute("UPDATE brand_links SET brand_id=? WHERE brand_id=?", (target_id, source_id))
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='brand_follows'").fetchone():
+            src_follow = c.execute(
+                "SELECT followed_at, last_seen_at FROM brand_follows WHERE brand_id=?", (source_id,)
+            ).fetchone()
+            if src_follow is not None:
+                tgt_follow = c.execute(
+                    "SELECT followed_at, last_seen_at FROM brand_follows WHERE brand_id=?", (target_id,)
+                ).fetchone()
+                if tgt_follow is None:
+                    c.execute("UPDATE brand_follows SET brand_id=? WHERE brand_id=?", (target_id, source_id))
+                else:
+                    followed_at = min(src_follow[0], tgt_follow[0])
+                    seen_vals = [x for x in (src_follow[1], tgt_follow[1]) if x]
+                    last_seen_at = max(seen_vals) if seen_vals else None
+                    c.execute(
+                        "UPDATE brand_follows SET followed_at=?, last_seen_at=? WHERE brand_id=?",
+                        (followed_at, last_seen_at, target_id),
+                    )
+                    c.execute("DELETE FROM brand_follows WHERE brand_id=?", (source_id,))
         c.execute("DELETE FROM brands WHERE id=?", (source_id,))
 
 

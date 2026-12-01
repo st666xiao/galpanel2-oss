@@ -1,1 +1,1 @@
-Dojo NTR_Data/game_data
+Dojo Sample_Data/game_data

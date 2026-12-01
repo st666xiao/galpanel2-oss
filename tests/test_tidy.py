@@ -12,34 +12,34 @@ from galpanel2.core.__main__ import main
 
 NOW = "2026-01-01T00:00:00Z"
 CLEAN = [
-    ("Eternum-0.9.5-pc", "Eternum"),
-    ("Goodbye_Eternity-v.0.13.6-windows", "Goodbye Eternity"),
-    ("DeviantAnomalies-0.9.5-pc", "DeviantAnomalies"),
-    ("TheSevenRealms-R3-v1.05-pc", "TheSevenRealms-R3"),
-    ("Another Way Of Getting Paid_R18", "Another Way Of Getting Paid"),
-    ("[Double Soft Cream]優艶の花 続 淫縛の館-PC", "優艶の花 続 淫縛の館"),
-    ("[260130][1349398][ensemble SWEET] ラブラブお痴験バイト性活 パッケージ版 (mdf+mds)", "ラブラブお痴験バイト性活"),
-    ("【ロレッタメイデン】v1.04", "ロレッタメイデン"),
+    ("Samplum-0.9.5-pc", "Samplum"),
+    ("Sample_Forever-v.0.13.6-windows", "Sample Forever"),
+    ("SampleAnomalies-0.9.5-pc", "SampleAnomalies"),
+    ("TheSampleRealms-R3-v1.05-pc", "TheSampleRealms-R3"),
+    ("Another Way Of Sampling_R18", "Another Way Of Sampling"),
+    ("[Sample Soft Cream]架空の花 続 見本の館-PC", "架空の花 続 見本の館"),
+    ("[260130][1200004][sample SWEET] 架空のバイト生活 パッケージ版 (mdf+mds)", "架空のバイト生活"),
+    ("【サンプルメイデン】v1.04", "サンプルメイデン"),
     ("【】v1.0", "【】v1.0"),
-    ("MaaNTE-win-x86_64-v1.2.0-MXU", "MaaNTE-win-x86 64-v1.2.0-MXU"),
-    ("[汐乃コウ] 母子情事2 〜大好きな息子に今夜も抱かれる〜 [中国翻訳]", "母子情事2 〜大好きな息子に今夜も抱かれる〜"),
-    ("邻居的人妻2", "邻居的人妻2"),
-    ("Onceinalifetime-1.0.0-pc", "Onceinalifetime"),
-    ("PhotoHunt-0.21.1-pc", "PhotoHunt"),
-    ("StuckInMG-0.11", "StuckInMG"),
-    ("MythofSlayer-Ch.11-pc", "MythofSlayer-Ch.11"),
-    ("異世界来たのでスケベスキルで全力謳歌しようと思う 22射目", "異世界来たのでスケベスキルで全力謳歌しようと思う 22射目"),
+    ("SampTE-win-x86_64-v1.2.0-MXU", "SampTE-win-x86 64-v1.2.0-MXU"),
+    ("[見本コウ] 架空物語2 〜とても長い副題のサンプル〜 [中国翻訳]", "架空物語2 〜とても長い副題のサンプル〜"),
+    ("虚构的邻居2", "虚构的邻居2"),
+    ("Sampleinatime-1.0.0-pc", "Sampleinatime"),
+    ("PhotoSample-0.21.1-pc", "PhotoSample"),
+    ("StuckInSG-0.11", "StuckInSG"),
+    ("MythofSample-Ch.11-pc", "MythofSample-Ch.11"),
+    ("異世界の見本で全力謳歌しようと思う 22射目", "異世界の見本で全力謳歌しようと思う 22射目"),
 ]
 SUGGEST = [
-    ("Peace Data", r"D:\Library\3-9\エンジョイサマー マキシマム\data", ("エンジョイサマー マキシマム", "parent_folder")),
+    ("Peace Data", r"D:\Library\3-9\サンプルサマー マキシマム\data", ("サンプルサマー マキシマム", "parent_folder")),
     ("fix 5", r"D:\Library\20250806_000105\Version 0.2.7.5 (WINDOWS) fix 5 (2)", None),
-    ("Eternum-0.9.5-pc", r"D:\Library\3-9\Eternum-0.9.5-pc", ("Eternum", "cleaned")),
-    ("OCHIKEN", r"D:\Library\3-9\[260130][1349398][ensemble SWEET] ラブラブお痴験バイト性活 パッケージ版 (mdf+mds)\OCHIKEN", None),
-    ("StarTRain", r"D:\Library\3-9\111", None),
-    ("Kotoneiro", r"D:\Library\3-9\Kotoneiro\Kotoneiro", None),
+    ("Samplum-0.9.5-pc", r"D:\Library\3-9\Samplum-0.9.5-pc", ("Samplum", "cleaned")),
+    ("SAMPKEN", r"D:\Library\3-9\[260130][1200004][sample SWEET] 架空のバイト生活 パッケージ版 (mdf+mds)\SAMPKEN", None),
+    ("StarSample", r"D:\Library\3-9\111", None),
+    ("Sampleiro", r"D:\Library\3-9\Sampleiro\Sampleiro", None),
     ("v2.05", r"D:\Library\4-20\5-6\v2.05", None),
-    ("MXU", r"D:\Library\4-20\5-6\MaaNTE-win-x86_64-v1.2.0-MXU.zip", ("MaaNTE-win-x86 64-v1.2.0-MXU", "cleaned")),
-    ("ロレッタメイデン", r"D:\Library\4-20\5-6\8-2\【ロレッタメイデン】v1.04", None),
+    ("MXU", r"D:\Library\4-20\5-6\SampTE-win-x86_64-v1.2.0-MXU.zip", ("SampTE-win-x86 64-v1.2.0-MXU", "cleaned")),
+    ("サンプルメイデン", r"D:\Library\4-20\5-6\8-2\【サンプルメイデン】v1.04", None),
 ]
 
 
@@ -376,41 +376,41 @@ def test_merge_table_playtime_and_rollback(lib):
 def test_titles_retitle_and_reports(lib):
     for src, want in CLEAN:
         assert tidy.clean_title(src) == want
-    assert tidy.clean_title("  Eternum-0.9.5-pc  ") == "Eternum"
+    assert tidy.clean_title("  Samplum-0.9.5-pc  ") == "Samplum"
     assert tidy.clean_title("Ｅｔｅｒｎｕｍ-0.9.5-pc") == "Ｅｔｅｒｎｕｍ"
     assert tidy.clean_title("Hello (world) End") == "Hello (world) End"
-    assert names.parse("Eternum-0.9.5-pc") == ("Eternum-0.9.5-pc", "")
-    assert tidy.weak_name("data") and tidy.weak_name("A356") is False
-    assert tidy.container_name("A356") and tidy.container_name("A10") is False
+    assert names.parse("Samplum-0.9.5-pc") == ("Samplum-0.9.5-pc", "")
+    assert tidy.weak_name("data") and tidy.weak_name("A300") is False
+    assert tidy.container_name("A300") and tidy.container_name("A10") is False
     assert tidy.container_name("TRD9") and tidy.container_name("TRD") is False
     root = r"D:\Library"
     for current, path, want in SUGGEST:
         assert tidy.suggest_title(current, path, root) == want
     assert tidy.suggest_title("x", r"D:\data", None) is None
-    assert tidy.suggest_title("A356", r"D:\Library\A356", root, "ネトラレ温泉") == ("ネトラレ温泉", "legacy_original")
+    assert tidy.suggest_title("A300", r"D:\Library\A300", root, "架空温泉") == ("架空温泉", "legacy_original")
     assert tidy.suggest_title("ZZ", r"D:\Library\GoodName\a\b\c\v1", root) is None
     assert tidy.suggest_title("Game.tar.gz", r"D:\Library\Game.tar.gz", root) is None
     assert tidy.suggest_title("Sakura.tar.gz", r"D:\Library\Sakura.tar.gz", root) == ("Sakura", "cleaned")
     sid = _source(lib, r"D:\Library")
     peace, _ = _work(lib, "Peace Data", [
         {"path": r"D:\Library\wrong\data", "source_id": sid, "availability": "missing"},
-        {"path": r"D:\Library\3-9\エンジョイサマー マキシマム\data", "source_id": sid},
+        {"path": r"D:\Library\3-9\サンプルサマー マキシマム\data", "source_id": sid},
     ])
-    one, _ = _work(lib, "Eternum-0.9.5-pc", [{"path": r"D:\Library\3-9\Eternum-0.9.5-pc", "source_id": sid}])
-    two, _ = _work(lib, "Eternum", [{"path": r"D:\dup\e2", "source_id": sid}], hidden=1)
-    alpha, _ = _work(lib, "Alpha", [{"path": r"D:\Library\dir\PhotoHunt-0.21.1-pc.zip", "source_id": sid}])
-    beta, _ = _work(lib, "Beta", [{"path": r"D:\Library\dir\PhotoHunt", "source_id": sid, "kind": "folder", "exe": "g.exe"}])
-    gamma, _ = _work(lib, "Gamma", [{"path": r"D:\Library\other\PhotoHunt.zip", "source_id": sid}])
+    one, _ = _work(lib, "Samplum-0.9.5-pc", [{"path": r"D:\Library\3-9\Samplum-0.9.5-pc", "source_id": sid}])
+    two, _ = _work(lib, "Samplum", [{"path": r"D:\dup\e2", "source_id": sid}], hidden=1)
+    alpha, _ = _work(lib, "Alpha", [{"path": r"D:\Library\dir\PhotoSample-0.21.1-pc.zip", "source_id": sid}])
+    beta, _ = _work(lib, "Beta", [{"path": r"D:\Library\dir\PhotoSample", "source_id": sid, "kind": "folder", "exe": "g.exe"}])
+    gamma, _ = _work(lib, "Gamma", [{"path": r"D:\Library\other\PhotoSample.zip", "source_id": sid}])
     rows = {row["work_id"]: row for row in tidy.title_report(lib)}
-    assert rows[peace]["suggested"] == "エンジョイサマー マキシマム" and rows[peace]["reason"] == "parent_folder"
-    assert rows[one]["suggested"] == "Eternum"
+    assert rows[peace]["suggested"] == "サンプルサマー マキシマム" and rows[peace]["reason"] == "parent_folder"
+    assert rows[one]["suggested"] == "Samplum"
     groups = tidy.duplicate_report(lib)
     assert any(g["reason"] == "same_title" and g["work_ids"] == [one, two] for g in groups)
     assert any(g["reason"] == "archive_and_folder" and g["work_ids"] == [alpha, beta] for g in groups)
     assert all(gamma not in g["work_ids"] or g["reason"] != "archive_and_folder" for g in groups)
     with pytest.raises(D.WriteConflict):
         tidy.retitle(lib, {one: (1, "甲二"), two: (99, "乙二")})
-    assert repository.get_work(lib, one).title == "Eternum-0.9.5-pc"
+    assert repository.get_work(lib, one).title == "Samplum-0.9.5-pc"
     assert tidy.retitle(lib, {one: (1, "甲二"), two: (1, "乙二")}) == 2
     assert repository.get_work(lib, one).revision == 2
 
@@ -473,7 +473,7 @@ def test_missing_suspect_and_legacy(lib):
 
 def test_cli_subcommands(lib, capsys, tmp_path):
     sid = _source(lib, r"D:\Library")
-    wid, _ = _work(lib, "Eternum-0.9.5-pc", [{"path": r"D:\Library\3-9\Eternum-0.9.5-pc", "source_id": sid}])
+    wid, _ = _work(lib, "Samplum-0.9.5-pc", [{"path": r"D:\Library\3-9\Samplum-0.9.5-pc", "source_id": sid}])
     other, _ = _work(lib, "次", [{"path": r"D:\cli\merge\o"}])
     missing, _ = _work(lib, "缺", [{"path": r"D:\Library\bOOK\1.zip", "source_id": sid, "availability": "missing"}])
     path = lib.path

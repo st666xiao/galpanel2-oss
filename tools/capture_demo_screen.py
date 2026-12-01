@@ -38,7 +38,7 @@ def capture(demo: Path, arguments: list[str]) -> int:
     original_grab = Window.grab
     screen = arguments[arguments.index('--screen') + 1] if '--screen' in arguments else 'title'
 
-    def demo_open(path, readonly=False, *, recover=True):
+    def demo_open(path, readonly=False, *, recover=True, wait=0.0):
         if Path(path).resolve() != db:
             raise ValueError('Only the generated demo may be opened')
         return original_open(path, readonly=False, recover=False)

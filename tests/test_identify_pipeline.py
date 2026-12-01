@@ -45,8 +45,8 @@ elif "【任务:判断】" in prompt:
     elif "WANT_RAISE" in prompt:
         sys.exit(5)
     else:
-        d = {"decision": "match", "ref": "vndb:v1", "category": "日系", "brand": "POISON",
-             "title": "导师X催眠", "title_original": "x", "release": "2020-01-01",
+        d = {"decision": "match", "ref": "vndb:v1", "category": "日系", "brand": "SAMPLEBRAND",
+             "title": "导师X示例", "title_original": "x", "release": "2020-01-01",
              "confidence": 0.95, "reason": "编号一致"}
     reply = "结论 " + json.dumps(d, ensure_ascii=False) + " 完"
 else:
@@ -75,7 +75,7 @@ class FakeSearcher:
     def __init__(self, cands=None):
         self.cands = cands if cands is not None else [{
             "ref": "vndb:v1", "site": "vndb", "title": "Saimin", "alt_titles": [],
-            "zh_title": "导师X催眠", "brand": "POISON", "release": "2020-01-01",
+            "zh_title": "导师X示例", "brand": "SAMPLEBRAND", "release": "2020-01-01",
             "url": "https://vndb.org/v1", "summary": "", "image": ""}]
         self.calls = 0
 
@@ -118,7 +118,7 @@ def test_pipeline_basic_statuses_and_flags(tmp_path, monkeypatch):
     by = {r["key"]: r for r in results}
     assert [r["key"] for r in results] == ["1", "2", "3", "4", "5"]
     assert by["1"]["status"] == "match" and by["1"]["ref"] == "vndb:v1"
-    assert by["1"]["title"] == "导师X催眠" and by["1"]["flags"] == []
+    assert by["1"]["title"] == "导师X示例" and by["1"]["flags"] == []
     assert by["1"]["confidence"] == 0.95 and by["1"]["candidates"] == 1
     assert by["2"]["status"] == "not_gal"
     assert by["3"]["status"] == "no_match" and by["3"]["ref"] is None

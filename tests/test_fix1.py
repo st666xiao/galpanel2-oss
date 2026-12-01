@@ -76,7 +76,9 @@ def opened(app, window, library):
 
 
 def pending_scan(app, window, library):
-    (library[1] / "New story.zip").write_bytes(b"fixture")
+    (library[1] / "New story").mkdir()
+    with open(library[1] / "New story" / "game.exe", "wb") as f:
+        f.truncate(21 * 1024 * 1024)  # over the scanner's 20 MB default; archive-only works are off the wall
     window.start_scan(library[2])
     wait(app, window)
     return window.scan_page

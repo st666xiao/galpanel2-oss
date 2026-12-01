@@ -185,13 +185,13 @@ def test_more_menu_enabled_states(window, app, tmp_path):
     detail._rebuild_more_menu()
     actions = {a.text(): a.isEnabled() for a in detail.more_menu.actions() if a.text()}
     assert not actions["冷藏到机械盘…"] and actions["搬回常用盘…"] and actions["删除游戏文件…"]
-    window.tracker = object()
+    window.trackers[1] = object()
     try:
         detail._rebuild_more_menu()
         actions = {a.text(): a.isEnabled() for a in detail.more_menu.actions() if a.text()}
         assert not any(actions[name] for name in ("冷藏到机械盘…", "搬回常用盘…", "删除游戏文件…"))
     finally:
-        window.tracker = None
+        window.trackers.pop(1, None)
     window.screenshot_mode = True
     try:
         detail._rebuild_more_menu()

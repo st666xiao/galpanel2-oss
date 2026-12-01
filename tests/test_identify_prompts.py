@@ -5,11 +5,11 @@ from galpanel2.identify import prompts
 
 
 def hint():
-    return {"key": "1", "path": "/games/[240329][1265724][SUKARADOG] 朔夜様",
-            "name": "[240329][1265724][SUKARADOG] 朔夜様", "parents": ["games"],
+    return {"key": "1", "path": "/games/[240329][1200003][SAMPLEDOG] 架空様",
+            "name": "[240329][1200003][SAMPLEDOG] 架空様", "parents": ["games"],
             "size_bytes": 1, "date": "2024-03-29", "files_top": ["Game.exe"],
             "exes": ["Game.exe"], "readmes": [{"name": "r.txt", "text": "说明"}],
-            "potatovn": None, "codes": ["getchu:1265724"]}
+            "potatovn": None, "codes": ["getchu:1200003"]}
 
 
 def candidate(i):
@@ -27,7 +27,7 @@ def test_marks_and_first_lines():
 
 def test_extract_prompt_contains_requirements():
     text = prompts.extract_prompt(hint())
-    assert "朔夜様" in text and len(text) <= 6000
+    assert "架空様" in text and len(text) <= 6000
     for word in ("Getchu", "getchu", "工具", "JSON", "queries", "category_guess"):
         assert word in text, word
 

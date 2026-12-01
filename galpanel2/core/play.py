@@ -7,6 +7,36 @@ import sqlite3
 
 from .domain import SessionActive, utc_now
 
+OLD_RUNNING_INDEX = "idx_play_sessions_one_running"
+NEW_RUNNING_INDEX = "idx_play_sessions_one_running_per_work"
+
+
+def _ensure_running_index_conn(c) -> None:
+    """Replace the library-wide running unique index with a per-work one."""
+    dup_works = [r[0] for r in c.execute(
+        "SELECT work_id FROM play_sessions WHERE state='running' GROUP BY work_id HAVING COUNT(*) > 1"
+    )]
+    if dup_works:
+        marks = ",".join("?" * len(dup_works))
+        c.execute(
+            f"UPDATE play_sessions SET state='recovered',end_reason='recovered',ended_at=last_beat_at "
+            f"WHERE state='running' AND work_id IN ({marks})",
+            dup_works,
+        )
+    c.execute(f"DROP INDEX IF EXISTS {OLD_RUNNING_INDEX}")
+    c.execute(
+        f"CREATE UNIQUE INDEX IF NOT EXISTS {NEW_RUNNING_INDEX} "
+        "ON play_sessions(work_id) WHERE state='running'"
+    )
+
+
+def ensure_running_index(lib) -> None:
+    """Idempotently migrate a writable v2+ library to the per-work running index."""
+    if lib.readonly or lib.schema_version < 2:
+        return
+    with lib.transaction() as c:
+        _ensure_running_index_conn(c)
+
 
 @dataclass(frozen=True)
 class Session:
@@ -92,15 +122,16 @@ def start_session(lib, work_id: int, copy_id: int | None, local_day: str | None 
         if copy_id is not None and c.execute("SELECT 1 FROM copies WHERE id=? AND work_id=?",
                                             (copy_id, work_id)).fetchone() is None:
             raise ValueError("Copy does not belong to this work")
-        if c.execute("SELECT 1 FROM play_sessions WHERE state='running'").fetchone():
-            raise SessionActive("A game is already being tracked")
+        if c.execute("SELECT 1 FROM play_sessions WHERE work_id=? AND state='running'", (work_id,)).fetchone():
+            raise SessionActive("This work is already being tracked")
         now = utc_now()
         try:
             return c.execute("INSERT INTO play_sessions(work_id,copy_id,kind,state,local_day,started_at,last_beat_at) "
                              "VALUES(?,?,'tracked','running',?,?,?)", (work_id, copy_id, local_day, now, now)).lastrowid
         except sqlite3.IntegrityError as e:
-            if "play_sessions.state" in str(e):
-                raise SessionActive("A game is already being tracked") from e
+            msg = str(e)
+            if "play_sessions.work_id" in msg or "play_sessions.state" in msg:
+                raise SessionActive("This work is already being tracked") from e
             raise
 
 

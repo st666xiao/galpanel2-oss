@@ -106,8 +106,8 @@ def test_constants_and_exception_hierarchy():
 
 
 def test_cold_target_translates_and_rejects_bad_paths():
-    assert storage.cold_target(r"D:\Library\Games\日系\POISON\导师X催眠", r"G:\冷藏\Games") == \
-        r"G:\冷藏\Games\日系\POISON\导师X催眠"
+    assert storage.cold_target(r"D:\Library\Games\日系\SAMPLEBRAND\导师X示例", r"G:\冷藏\Games") == \
+        r"G:\冷藏\Games\日系\SAMPLEBRAND\导师X示例"
     assert storage.cold_target("D:/Library/games/欧美/A/B", r"G:\冷藏\Games") == r"G:\冷藏\Games\欧美\A\B"
     assert storage.cold_target(r"D:\Library\Games\其他\Z\x.zip", r"E:\c") == r"E:\c\其他\Z\x.zip"
     for bad in (r"D:\Library\Foo\Bar", r"D:\Library\Games", "D:\\Library\\Games\\", ""):

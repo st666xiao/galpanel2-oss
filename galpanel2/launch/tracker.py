@@ -39,6 +39,7 @@ class Tracker:
     def __init__(self, lib, spec: LaunchSpec, *, on_tick=None, on_end=None):
         self.lib, self.spec = lib, spec
         self.work_id, self.copy_id = spec.work_id, spec.copy_id
+        self.title = ""
         self.session_id = None
         self.process = None
         self.on_tick, self.on_end = on_tick, on_end

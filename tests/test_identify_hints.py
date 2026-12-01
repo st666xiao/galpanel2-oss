@@ -15,7 +15,7 @@ def snapshot(root):
 
 
 def make_game(root):
-    g = root / "Games" / "paradox" / "[240329][1265724][だーくニャー！]ボクが当主"
+    g = root / "Games" / "paradox" / "[240329][1200003][みほんニャー！]サンプル当主"
     inner = g / "Boku_chs"
     (inner / ".PotatoVN").mkdir(parents=True)
     (inner / "data").mkdir()
@@ -25,16 +25,16 @@ def make_game(root):
     (g / "使用须知.txt").write_text("请支持正版", encoding="utf-8")
     (inner / "steam_appid.txt").write_text("1234560\n", encoding="utf-8")
     (inner / ".PotatoVN" / "meta.json").write_text(json.dumps({
-        "Name": "ボクが当主", "Id": 5, "Tags": ["a", "b"], "Deep": {"x": 1}, "Long": "z" * 1000,
+        "Name": "サンプル当主", "Id": 5, "Tags": ["a", "b"], "Deep": {"x": 1}, "Long": "z" * 1000,
     }, ensure_ascii=False), encoding="utf-8")
     return g
 
 
 def test_find_codes_order_and_case():
     got = hints.find_codes(
-        "[240329][1265724][SUKARADOG] rj01265724 RJ123456 see https://vndb.org/v26054 and RJ01265724 again VJ01002777")
-    assert got == ["getchu:1265724", "dlsite:RJ01265724", "dlsite:RJ123456",
-                   "vndb:v26054", "dlsite:VJ01002777"]
+        "[240329][1200003][SAMPLEDOG] rj01200003 RJ123456 see https://vndb.org/v90002 and RJ01200003 again VJ01000002")
+    assert got == ["getchu:1200003", "dlsite:RJ01200003", "dlsite:RJ123456",
+                   "vndb:v90002", "dlsite:VJ01000002"]
 
 
 def test_find_codes_getchu_needs_exactly_seven_digits():
@@ -63,10 +63,10 @@ def test_collect_folder_reads_everything_without_writing(tmp_path):
     readme = next(r for r in h["readmes"] if r["name"] == "Readme_zh-CN.txt")
     assert readme["text"].startswith("这是说明") and len(readme["text"]) <= 1500
     assert "\ufffd" not in readme["text"]
-    assert h["potatovn"]["Name"] == "ボクが当主"
+    assert h["potatovn"]["Name"] == "サンプル当主"
     assert h["potatovn"]["Tags"] == ["a", "b"]
     assert "Deep" not in h["potatovn"] and len(h["potatovn"]["Long"]) == 300
-    for code in ("getchu:1265724", "dlsite:RJ01112222", "steam:1234560"):
+    for code in ("getchu:1200003", "dlsite:RJ01112222", "steam:1234560"):
         assert code in h["codes"], (code, h["codes"])
     assert h["size_bytes"] > 3000
 

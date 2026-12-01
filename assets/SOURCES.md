@@ -1,6 +1,6 @@
 # SOURCES：GalPanel 2 生成素材
 
-由项目作者使用 Qwen-Image 2.1 Turbo 自行生成（8 步、CFG 1.0），随本项目以 MIT 许可发布，可自由使用和再分发。这批是过渡素材，后续版本会替换。
+除 `shiori-v3/` 外，均由项目作者使用 Qwen-Image 2.1 Turbo 自行生成（8 步、CFG 1.0）；`shiori-v3/` 使用 Anima Aesthetic 生成，见文末。素材随本项目以 MIT 许可发布。
 
 下表记录生成批次、seed 与后处理，不包含生成设备、本机目录或未随仓库提供的脚本。
 
@@ -49,3 +49,9 @@
 
 - `s2-base.png`：gp5-base-s29（圆眼镜、栞绳流苏、襷、大正围裙、腰挂朱印、耳后笔、脸上墨痕）
 - `s2-wave/loupe/stamp/carry/chibi.png`：以 s29 为输入用 `--image` 编辑姿势（seed 7）
+
+## 第六轮（shiori-v3，首页与搜索页立绘）
+
+- `shiori-v3/{day,night}/{动作}-{close,mid,far}.png`：看板娘 栞，7 个动作 × 3 个景别 × 昼夜，共 42 张，生成后抠成透明背景并裁出景别
+- 模型：Anima Aesthetic v1.1（CircleStone Labs），832×1216
+- 模型权重本身是非商用许可，本仓库不含模型权重。许可条文见 <https://huggingface.co/circlestone-labs/Anima/blob/main/LICENSE.md>；按该条文，生成结果不得用来训练与其竞争的模型，再利用这批图时请自行核对

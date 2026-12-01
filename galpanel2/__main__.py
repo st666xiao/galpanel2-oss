@@ -10,11 +10,11 @@ SCREENSHOT_TIMEOUT_MS = 110000
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--screen", choices=("title", "library", "detail", "scan", "transfer", "record", "brandtidy", "find", "tagmap", "review", "tidy"), default="title")
+    ap.add_argument("--screen", choices=("title", "home", "library", "detail", "brands", "archives", "scan", "transfer", "record", "brandtidy", "find", "tagmap", "review", "tidy"), default="title")
     ap.add_argument("--tidy-section", choices=("missing", "junk", "dup", "title", "ignored"), default="missing")
     ap.add_argument("--tidy-expand", action="store_true")
     ap.add_argument("--tidy-confirm", action="store_true")
-    ap.add_argument("--theme", choices=("day", "night", "media"))
+    ap.add_argument("--theme", choices=("sakura", "day", "night", "media"))
     ap.add_argument("--screenshot")
     ap.add_argument("--library")
     ap.add_argument("--select", type=int)
@@ -23,7 +23,7 @@ def main(argv=None):
     ap.add_argument("--meta-filter")
     ap.add_argument("--popover",choices=('brand','tag'))
     args = ap.parse_args(argv)
-    if args.screen in ("library", "detail", "scan", "record", "brandtidy", "find", "tagmap", "review", "tidy") and not args.library:
+    if args.screen in ("home", "library", "detail", "brands", "archives", "scan", "record", "brandtidy", "find", "tagmap", "review", "tidy") and not args.library:
         ap.error("--library is required for this screen")
     if args.screen == "detail" and args.select is None:
         ap.error("--select is required for detail")
@@ -60,7 +60,7 @@ def main(argv=None):
     window.show()
     if not args.screenshot and args.screen == "title" and not args.library:
         window.auto_open()
-    if args.screen in ("library", "detail", "scan", "record", "brandtidy", "find", "tagmap", "review", "tidy"):
+    if args.screen in ("home", "library", "detail", "brands", "archives", "scan", "record", "brandtidy", "find", "tagmap", "review", "tidy"):
         def library_ready():
             page=window.library_page
             for kind,item_id,state in states:page.set_meta_state(kind,item_id,state)
@@ -71,6 +71,9 @@ def main(argv=None):
             window.tidy_page.prepare(args.tidy_section, args.tidy_expand, args.tidy_confirm)
             window.show_tidy()
         after = ((lambda: window.start_scan(args.scan_source)) if args.screen == "scan" else
+                 window.show_home if args.screen == "home" else
+                 window.show_brands if args.screen == "brands" else
+                 window.show_archives if args.screen == "archives" else
                  window.show_record if args.screen == "record" else window.open_brand_tidy if args.screen=='brandtidy' else
                  (lambda: window.open_find(args.select)) if args.screen=='find' else
                  window.open_tag_mapping if args.screen=='tagmap' else

@@ -8,10 +8,10 @@ data = collect_data_files('galpanel2') + collect_data_files('assets')
 analyses = [Analysis([str(root / 'packaging' / entry)], pathex=[str(root)],
                      binaries=[], datas=data, hiddenimports=[], hookspath=[],
                      runtime_hooks=[], excludes=[], noarchive=False)
-            for entry in ('gui.py', 'agent.py', 'mcp.py')]
+            for entry in ('gui.py', 'agent.py', 'mcp.py', 'mcp_live.py')]
 executables = []
 for analysis, name, console in zip(analyses,
-        ('GalPanel2', 'galpanel2-agent', 'galpanel2-mcp'), (False, True, True)):
+        ('GalPanel2', 'galpanel2-agent', 'galpanel2-mcp', 'galpanel2-mcp-live'), (False, True, True, True)):
     pyz = PYZ(analysis.pure)
     executables.append(EXE(pyz, analysis.scripts, [], exclude_binaries=True,
                            name=name, debug=False, bootloader_ignore_signals=False,

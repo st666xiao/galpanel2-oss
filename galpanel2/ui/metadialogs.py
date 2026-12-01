@@ -14,7 +14,7 @@ def metadata_write(owner, label, fn, done=None, failed=None):
     def completed(value):
         owner.reload_library()
         if done:done(value)
-    on_error=failed or (lambda error:owner.notify(str(error)))
+    on_error=failed or (lambda error:owner.notify(str(error), kind="error"))
     try:
         owner.run_job(label,lambda cancel:fn(lib),completed,on_error,
                       cancellable=False,writes_library=True)

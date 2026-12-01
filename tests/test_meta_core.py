@@ -157,7 +157,7 @@ def test_filter_and_counts(tmp_path, f, want):
     assert M.MetaFilter().is_empty()
 
 
-@pytest.mark.parametrize('text,want', [('[Double Soft Cream]','Double Soft Cream'), ('【Foo】','Foo'),
+@pytest.mark.parametrize('text,want', [('[Sample Soft Cream]','Sample Soft Cream'), ('【Foo】','Foo'),
     ('（Foo）','Foo'), ('(Foo)','Foo'), ('Foo -_・ (unfinished','Foo'), ('Foo 【unfinished','Foo'),
     ('[',''), ('Foo (complete)','Foo (complete)'), (' Foo   Bar ','Foo Bar')])
 def test_clean_developer(tmp_path,text,want):

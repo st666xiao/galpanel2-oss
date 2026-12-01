@@ -4,11 +4,11 @@
 
 ## 方式 A：安装包（推荐）
 
-1. 打开 [GitHub Releases](https://github.com/st666xiao/galpanel2-oss/releases/latest)，在 Assets 下载 `GalPanel2-Setup-<版本>.exe`（例如 `GalPanel2-Setup-2.1.0.exe`；对应版本发布后可用）。
+1. 打开 [GitHub Releases](https://github.com/st666xiao/galpanel2-oss/releases/latest)，在 Assets 下载 `GalPanel2-Setup-<版本>.exe`（例如 `GalPanel2-Setup-2.2.0.exe`；对应版本发布后可用）。
 2. 双击安装，默认位置是 `%LOCALAPPDATA%\Programs\GalPanel2`，当前用户安装，无需管理员权限。按向导继续，可勾选桌面快捷方式；开始菜单快捷方式会自动创建。
 3. 完成时可勾选 **Launch GalPanel2** 立即启动，以后从开始菜单或桌面打开。
 
-若 Windows SmartScreen 提示“Windows 已保护你的电脑”，先确认文件来自上述官方仓库的 Release，再按需要选择“更多信息”→“仍要运行”。单位策略可能禁止继续；请联系设备管理员，不必关闭系统防护。Release 附带 `SHA256SUMS.txt`，可用 `Get-FileHash .\GalPanel2-Setup-2.1.0.exe -Algorithm SHA256` 对照同名条目；一行安装方式会自动校验。
+若 Windows SmartScreen 提示“Windows 已保护你的电脑”，先确认文件来自上述官方仓库的 Release，再按需要选择“更多信息”→“仍要运行”。单位策略可能禁止继续；请联系设备管理员，不必关闭系统防护。Release 附带 `SHA256SUMS.txt`，可用 `Get-FileHash .\GalPanel2-Setup-2.2.0.exe -Algorithm SHA256` 对照同名条目；一行安装方式会自动校验。
 
 **升级**：先按下文备份库，关闭 GUI、agent/MCP，再下载新版 Setup 覆盖安装到原位置。安装程序只管理程序文件，升级和卸载不会删除程序目录外的用户库或 `%APPDATA%\GalPanel2`。请始终把库放在程序目录外。
 
@@ -87,6 +87,7 @@ git pull --ff-only
 ```text
 %LOCALAPPDATA%\Programs\GalPanel2\galpanel2-agent.exe
 %LOCALAPPDATA%\Programs\GalPanel2\galpanel2-mcp.exe
+%LOCALAPPDATA%\Programs\GalPanel2\galpanel2-mcp-live.exe
 ```
 
 PowerShell 用 `$env:LOCALAPPDATA` 展开环境变量：
@@ -136,7 +137,7 @@ command = 'D:\Tools\galpanel2-oss\.venv\Scripts\python.exe'
 args = ["-m", "galpanel2.mcp", "--library", 'D:\Library\library.galdb', "--lock-library"]
 ```
 
-参考 [Codex 官方 MCP 文档](https://developers.openai.com/codex/mcp)。GUI 开着时 agent/MCP 可以读和预览；实际写入前关闭 GUI。不要删除锁文件。完整命令、revision、dry-run、应用和备份规则见 [AI 调控指南](AI-CONTROL.md)。
+参考 [Codex 官方 MCP 文档](https://developers.openai.com/codex/mcp)。GUI 开着时 agent 和 `galpanel2-mcp` 可以读和预览，实际写入前关闭 GUI；想边开 GUI 边让 AI 提修改建议，用 `galpanel2-mcp-live`，见 [AI 调控指南](AI-CONTROL.md)。不要删除锁文件。完整命令、revision、dry-run、应用和备份规则见 [AI 调控指南](AI-CONTROL.md)。
 
 ## 常见问题
 

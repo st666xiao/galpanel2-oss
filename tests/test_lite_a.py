@@ -77,8 +77,11 @@ def test_auto_open_remembered_library(app, tmp_path, monkeypatch):
         assert w.lib is None and w.screen == "title", "constructing Window must not open a library"
         w.auto_open()
         wait(app, w)
-        assert w.screen == "library" and w.lib is not None
+        assert w.screen == "launch" and w.lib is not None
         assert os.path.normcase(w.lib.path) == os.path.normcase(lib)
+        w.launch_page.enter_button.click()
+        app.processEvents()
+        assert w.screen == "home"
     finally:
         wait(app, w)
         w.close()
@@ -221,9 +224,8 @@ def test_screenshot_mode_does_not_write_settings(app, tmp_path, monkeypatch):
 def open_library_window(app, tmp_path, monkeypatch, tag):
     d = settings_dir(tmp_path, tag, recent=[])
     lib = make_library(d / "library.galdb")
-    (d / "settings" / "settings.json").write_text(json.dumps({"recent": [lib]}), encoding="utf-8")
     w = new_window(app, monkeypatch, d)
-    w.auto_open()
+    w.open_library_path(lib)
     wait(app, w)
     assert w.screen == "library"
     return w, lib

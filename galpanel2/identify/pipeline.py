@@ -68,6 +68,9 @@ def _empty_result(item: dict) -> dict:
         "flags": [],
         "candidates": 0,
         "error": None,
+        "merge_into": None,
+        "merge_hint": None,
+        "merge_numbers": [],
     }
 
 
@@ -161,22 +164,86 @@ def _validated_result(item: dict, extract: dict, candidates: list[dict], decide:
     return result
 
 
+def _same_number_groups(item: dict) -> dict[int, list[dict]]:
+    groups: dict[int, list[dict]] = {}
+    for entry in item.get("same_numbers") or ():
+        if not isinstance(entry, dict) or entry.get("work_id") is None:
+            continue
+        try:
+            wid = int(entry["work_id"])
+        except (TypeError, ValueError):
+            continue
+        groups.setdefault(wid, []).append(entry)
+    return groups
+
+
+def _unique_tokens(entries: list[dict]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for entry in entries:
+        token = entry.get("number")
+        if isinstance(token, str) and token and token not in seen:
+            seen.add(token)
+            out.append(token)
+    return out
+
+
+def _same_as_result(item: dict, target_id: int, target_title: str, tokens: list[str]) -> dict:
+    result = _empty_result(item)
+    result.update({
+        "status": "same_as",
+        "merge_into": target_id,
+        "merge_hint": None,
+        "merge_numbers": tokens,
+        "title": target_title,
+        "ref": None,
+        "category": None,
+        "brand": "",
+        "confidence": 0.95,
+        "candidates": 0,
+        "flags": [],
+        "reason": f"编号 {', '.join(tokens)} 与作品 {target_id}《{target_title}》相同",
+        "error": None,
+    })
+    return result
+
+
 def _process_item(item: dict, work_dir: str, config: AiConfig, searcher) -> dict:
+    merge_hint_id: int | None = None
+    merge_hint_tokens: list[str] = []
+    groups = _same_number_groups(item)
+    if len(groups) == 1:
+        target_id, entries = next(iter(groups.items()))
+        tokens = _unique_tokens(entries)
+        if any(bool(e.get("bound")) for e in entries):
+            target_title = next(
+                (e.get("title") for e in entries if isinstance(e.get("title"), str) and e.get("title")),
+                "",
+            )
+            return _same_as_result(item, target_id, target_title, tokens)
+        merge_hint_id = target_id
+        merge_hint_tokens = tokens
+
     hints = item
     log_path = os.path.join(work_dir, "ai-log.jsonl")
     extract = ask(config, extract_prompt(hints), log_path=log_path)
     if not isinstance(extract, dict):
         raise ValueError("提取结果不是 JSON 对象")
     if extract.get("is_gal") is False:
-        return _not_gal_result(item, extract)
+        result = _not_gal_result(item, extract)
+    else:
+        candidates = searcher.candidates(hints, extract)
+        if not isinstance(candidates, list):
+            candidates = []
+        decide = ask(config, decide_prompt(hints, extract, candidates), log_path=log_path)
+        if not isinstance(decide, dict):
+            raise ValueError("判断结果不是 JSON 对象")
+        result = _validated_result(item, extract, candidates, decide)
 
-    candidates = searcher.candidates(hints, extract)
-    if not isinstance(candidates, list):
-        candidates = []
-    decide = ask(config, decide_prompt(hints, extract, candidates), log_path=log_path)
-    if not isinstance(decide, dict):
-        raise ValueError("判断结果不是 JSON 对象")
-    return _validated_result(item, extract, candidates, decide)
+    if merge_hint_id is not None:
+        result["merge_hint"] = merge_hint_id
+        result["merge_numbers"] = merge_hint_tokens
+    return result
 
 
 def run(items: list[dict], work_dir: str, config: AiConfig, *, searcher, jobs: int = 1,

@@ -92,7 +92,7 @@ def _open(window, application, path):
 
 
 def _summary(page, work_id):
-    return next(w for w in page.model.works if w.id == work_id)
+    return next(w for w in page.works if w.id == work_id)
 
 
 # ------------------------------------------------------------------ core

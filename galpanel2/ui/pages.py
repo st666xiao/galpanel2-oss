@@ -14,6 +14,7 @@ from galpanel2.core import repository as repo, scanning, legacy, merge
 from galpanel2.core.domain import PlanConflict, Cancelled
 from .widgets import Paper, Button, Adv, rounded, blossom, vertical_title, WindowControls, HeaderLogo
 from .theme import asset, font
+from .mascot import MascotSprite
 from .library import draw_image
 from .workers import Job
 from .settings import default_library_path
@@ -156,7 +157,7 @@ class TitlePage(QWidget):
             os.makedirs(str(Path(path).parent), exist_ok=True)
         except OSError as error:
             owner.show_title()
-            owner.notify(str(error))
+            owner.notify(str(error), kind="error")
             return
         owner.run_job("新建库", lambda cancel: owner._create_library_file(path),
                       owner._opened, lambda error: owner._open_failed(error, path), cancellable=False)
@@ -358,15 +359,17 @@ class ScanPair(QWidget):
         super().__init__()
         self.page = page
         self.setFixedHeight(285)
+        self.mascot = MascotSprite(page.owner, "loupe", 240, self)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.mascot.move(self.width() - self.mascot.width() - 5, 5)
 
     def paintEvent(self, event):
         it = self.page.selected_item()
         t = self.page.owner.theme
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if self.page.owner.show_mascot:
-            pix = asset("shiori/s2-loupe.png").scaledToWidth(240, Qt.TransformationMode.SmoothTransformation)
-            p.drawPixmap(self.width() - 218, 8, pix)
         if not it:
             return
         candidate = it.candidates[0] if it.candidates else None
@@ -618,9 +621,9 @@ class ScanPage(QWidget):
         message = (f"已入库：新作品 {result.added_works} 部，挂接 {result.attached_copies} 份，"
                    f"确认 {result.marked_known} 份，标记不在 {result.marked_missing} 份")
         self.notice.setText(message)
-        self.owner.status.idle(message)
+        self.owner.status.notice(message, "done")
         self.owner.show_library()
-        self.owner.reload_library(message=message)
+        self.owner.reload_library(message=message, message_kind="done")
 
     def failed(self, error):
         self.notice.setText("书架在审阅期间变了，请重新扫描" if isinstance(error, PlanConflict) else str(error))
@@ -693,13 +696,8 @@ class TransferPage(Paper):
         arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
         cards.addWidget(arrow)
         cards.addWidget(self.new_card, 1)
-        self.mascot = QLabel()
-        self.mascot.setFixedWidth(250)
-        self.mascot.setMaximumHeight(400)
-        self.mascot.setPixmap(asset("shiori/s2-carry.png").scaledToWidth(240, Qt.TransformationMode.SmoothTransformation))
-        self.mascot.setAlignment(Qt.AlignmentFlag.AlignTop)
-        self.mascot.setVisible(owner.show_mascot)
-        cards.addWidget(self.mascot)
+        self.mascot = MascotSprite(owner, "carry", 320)
+        cards.addWidget(self.mascot, alignment=Qt.AlignmentFlag.AlignTop)
         lay.addLayout(cards, 1)
         self.details = QLabel()
         self.details.setWordWrap(True)

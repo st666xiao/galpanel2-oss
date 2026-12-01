@@ -46,29 +46,29 @@ def test_decode_utf8_and_boms():
 
 
 def test_decode_legacy_encodings():
-    for text, encoding in [('存档位置：用户名', 'gbk'), ('説明書 あざらしそふと', 'cp932')]:
+    for text, encoding in [('存档位置：用户名', 'gbk'), ('説明書 ほしぞらソフト', 'cp932')]:
         assert S.decode_text(text.encode(encoding)) == text
     assert '\ufffd' in S.decode_text(b'\x81')
 
 
-def test_parse_ntraholic(env):
-    loc = sample('ntraholic_utf8.txt', env)
-    assert len(loc) == 1 and loc[0].path == str(Path(env.home) / 'AppData/LocalLow/TiramisuLovesNtr/Ntraholic')
+def test_parse_samplegame(env):
+    loc = sample('lowpath_utf8.txt', env)
+    assert len(loc) == 1 and loc[0].path == str(Path(env.home) / 'AppData/LocalLow/SampleStudio/SampleGame')
 
 
 def test_parse_admin(env):
-    assert sample('kansoku_admin.txt', env) == [S.Location(str(Path(env.home) / 'AppData/LocalLow/TiramisuLovesNtr/Ntraholic'), None,
-        'C:\\Users\\Administrator\\AppData\\LocalLow\\TiramisuLovesNtr\\Ntraholic', False)]
+    assert sample('kansoku_admin.txt', env) == [S.Location(str(Path(env.home) / 'AppData/LocalLow/SampleStudio/SampleGame'), None,
+        'C:\\Users\\Administrator\\AppData\\LocalLow\\SampleStudio\\SampleGame', False)]
 
 
 def test_parse_goodbye(env):
     loc = sample('goodbye_gbk.txt', env)
-    assert len(loc) == 1 and loc[0].path == str(Path(env.appdata) / 'Godot/app_userdata/Goodbye Eternity/saves')
+    assert len(loc) == 1 and loc[0].path == str(Path(env.appdata) / 'Godot/app_userdata/Sample Forever/saves')
 
 
-def test_parse_demonqueen(env):
-    loc = sample('demonqueen_file.txt', env)
-    assert len(loc) == 1 and loc[0].path == str(Path(env.appdata) / 'Godot/app_userdata/Seduction Of The Demon Queen')
+def test_parse_godot(env):
+    loc = sample('godot_file.txt', env)
+    assert len(loc) == 1 and loc[0].path == str(Path(env.appdata) / 'Godot/app_userdata/Sample Godot Game')
     assert loc[0].filename == 'autosave_v0.5.0.0_2026-07-05_23-37-49.sav'
 
 
@@ -84,7 +84,7 @@ def test_parse_generic(env):
 
 def test_parse_multiple(env):
     loc = sample('oppai_multi.txt', env)
-    suffix = 'みるくふぁくとりー/もっと！孕ませ！炎のおっぱい超エロ▼アプリ学園！'
+    suffix = 'みほんファクトリー/見本！架空の▼アプリ学園！'
     assert [l.path for l in loc] == [str(Path(env.documents) / suffix), str(Path(env.appdata) / suffix)]
     assert [l.filename for l in loc] == ['datasu.ksd'] * 2
 
@@ -97,9 +97,9 @@ def test_parse_reject_guides_and_comments(env):
 
 
 def test_parse_relative(env, tmp_path):
-    (tmp_path / 'Dojo NTR_Data').mkdir()
+    (tmp_path / 'Dojo Sample_Data').mkdir()
     loc = sample('dojo_relative.txt', env, tmp_path)
-    assert len(loc) == 1 and loc[0].path == str(tmp_path / 'Dojo NTR_Data/game_data')
+    assert len(loc) == 1 and loc[0].path == str(tmp_path / 'Dojo Sample_Data/game_data')
     assert sample('dojo_relative.txt', env) == []
     assert sample('yakuza_garbled.txt', env, tmp_path) == []
 
@@ -162,19 +162,19 @@ def test_load_empty_error(env, tmp_path):
 
 
 def test_real_zip_cp932_and_hint_order(game, env, tmp_path):
-    loaded = S.load_pack(S.SavePack(str(FIX / 'toshiuekanojo_cg_save.zip'), 'archive', 'x'), str(game), env, str(tmp_path / 'x'), '%LocalAppData%\\Extra')
-    assert Path(loaded.root).name == 'toshiuekanojo' and loaded.files == ('saveg.dat',)
+    loaded = S.load_pack(S.SavePack(str(FIX / 'hoshizora_cg_save.zip'), 'archive', 'x'), str(game), env, str(tmp_path / 'x'), '%LocalAppData%\\Extra')
+    assert Path(loaded.root).name == 'hoshizora' and loaded.files == ('saveg.dat',)
     assert (Path(loaded.root) / '説明書.txt').exists()
     assert loaded.hints[0].path == str(Path(env.localappdata) / 'Extra')
     assert loaded.hints[1].filename == 'saveg.dat'
-    assert loaded.hints[1].path == str(Path(env.appdata) / 'あざらしそふと/年上彼女')
+    assert loaded.hints[1].path == str(Path(env.appdata) / 'ほしぞらソフト/星空手帖')
 
 
 def test_rank_live_save_wins_hint(game, env, tmp_path):
-    loaded = S.load_pack(S.SavePack(str(FIX / 'toshiuekanojo_cg_save.zip'), 'archive', 'x'), str(game), env, str(tmp_path / 'x'))
+    loaded = S.load_pack(S.SavePack(str(FIX / 'hoshizora_cg_save.zip'), 'archive', 'x'), str(game), env, str(tmp_path / 'x'))
     ranked = S.rank_destinations(loaded, str(game), env)
     assert ranked[0] == S.Destination(str(game / 'savedata'), '游戏目录里找到同名存档', 3)
-    assert any(d.score == 1 and 'あざらしそふと' in d.path for d in ranked)
+    assert any(d.score == 1 and 'ほしぞらソフト' in d.path for d in ranked)
 
 
 def test_rank_mirror_no_double_savedata(game, env, tmp_path):

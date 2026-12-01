@@ -5,7 +5,7 @@
 在安装位置的游戏目录savedata文件夹内的同名文件中覆盖保存。
 
 *选择我的文档时：
-C:\Users\(UserName)\Documents\みるくふぁくとりー\もっと！孕ませ！炎のおっぱい超エロ▼アプリ学園！\datasu.ksd
+C:\Users\(UserName)\Documents\みほんファクトリー\見本！架空の▼アプリ学園！\datasu.ksd
 
 *选择应用程序文件夹时：
-C:\Users\(UserName)\AppData\Roaming\みるくふぁくとりー\もっと！孕ませ！炎のおっぱい超エロ▼アプリ学園！\datasu.ksd
+C:\Users\(UserName)\AppData\Roaming\みほんファクトリー\見本！架空の▼アプリ学園！\datasu.ksd
