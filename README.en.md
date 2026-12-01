@@ -2,6 +2,8 @@
 
 A Windows desktop library manager for locally owned visual novels and games, with metadata binding and safe JSON CLI / MCP control for AI agents. [中文说明](README.md).
 
+![Home](docs/screenshots/home.png)
+
 ![Library wall](docs/screenshots/library.png)
 
 **[Deployment, upgrades and AI setup](docs/DEPLOY.md)** (Chinese) · [Latest release](https://github.com/st666xiao/galpanel2-oss/releases/latest)

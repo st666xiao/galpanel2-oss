@@ -4,6 +4,8 @@ GalPanel2 is a Windows desktop library manager for locally owned visual novels a
 
 把散在各个盘里的游戏，收进一个好找、好看的本地书架。
 
+![首页](docs/screenshots/home.png)
+
 ![海报墙主界面](docs/screenshots/library.png)
 
 **[下载安装、升级与 AI 接入指南](docs/DEPLOY.md)** · [最新发行版](https://github.com/st666xiao/galpanel2-oss/releases/latest)
