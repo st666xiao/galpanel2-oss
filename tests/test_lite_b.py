@@ -247,7 +247,7 @@ def test_detail_find_row_more_menu_and_facts(app, window, lite_b_library):
     assert calls == [3]
     assert isinstance(d.more_menu, QMenu)
     assert [a.text() for a in d.more_menu.actions() if not a.isSeparator()] == [
-        "编辑…", "启动设置…", "找资料…", "隐藏", "检查文件",
+        "编辑…", "启动设置…", "找资料…", "隐藏", "检查文件", "生成动态海报…",
         "冷藏到机械盘…", "搬回常用盘…", "移到其他游戏目录…", "删除游戏文件…", "从书架移除…"]
     p.open_detail(2)
     assert any(a.text().startswith("切换副本") for a in d.more_menu.actions())
