@@ -51,6 +51,8 @@ class MotionDialog(MetaDialog):
 
         self.bar = QProgressBar()
         self.bar.setObjectName("motionProgress")
+        self.bar.setTextVisible(False)  # the count is in the line below, readable in every theme
+        self.bar.setFixedHeight(8)
         self.layout_box.addWidget(self.bar)
         self.state = QLabel()
         self.state.setObjectName("motionState")
@@ -105,7 +107,7 @@ class MotionDialog(MetaDialog):
         self.cancel_button.setEnabled(active)
         self.bar.setRange(0, max(1, tally.total))
         self.bar.setValue(tally.finished)
-        self.bar.setFormat(f"{tally.finished} / {tally.total}")
+        self.bar.setVisible(active)
         self.state.setText(self._state_text(lib, writable))
 
     def _state_text(self, lib, writable) -> str:
@@ -116,11 +118,12 @@ class MotionDialog(MetaDialog):
         elif not writable:
             lines.append("库是只读打开的，不能生成。")
         elif q.state == "running":
-            lines.append(f"正在做：{q.current.title}" if q.current else "准备中…")
+            lines.append(f"第 {min(tally.finished + 1, tally.total)} / {tally.total} 部"
+                         + (f"：{q.current.title}" if q.current else ""))
         elif q.state == "pausing":
             lines.append("做完手上这部就暂停。")
         elif q.state == "paused":
-            lines.append("已暂停。")
+            lines.append(f"已暂停，{tally.finished} / {tally.total}。")
         elif tally.total:
             lines.append(Q.summary_text(tally) + "。")
         codes = {code for _, _, code in tally.failed}
