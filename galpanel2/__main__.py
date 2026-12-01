@@ -9,6 +9,10 @@ SCREENSHOT_TIMEOUT_MS = 110000
 
 
 def main(argv=None):
+    raw = sys.argv[1:] if argv is None else list(argv)
+    if raw[:1] == ["--motion-worker"]:
+        from .ui.motion_encode import run_worker
+        run_worker(raw[1:])
     ap = argparse.ArgumentParser()
     ap.add_argument("--screen", choices=("title", "home", "library", "detail", "brands", "archives", "scan", "transfer", "record", "brandtidy", "find", "tagmap", "review", "tidy"), default="title")
     ap.add_argument("--tidy-section", choices=("missing", "junk", "dup", "title", "ignored"), default="missing")

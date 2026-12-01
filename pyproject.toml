@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "galpanel2"
-version = "2.2.0"
+version = "2.3.0"
 description = "蔵書帖：Windows 本地游戏库管理器，提供资料绑定和安全的 AI 调控接口"
 readme = "README.md"
 license = "MIT"

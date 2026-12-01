@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 
+from . import motion_files
 from .domain import Copy, Source, WorkDetail, WorkSummary, WriteConflict, path_key, utc_now
 
 
@@ -169,5 +170,7 @@ def set_cover(lib, work_id: int, expected_revision: int, image_path: str | None)
 
 def remove_work(lib, work_id: int, expected_revision: int) -> None:
     with lib.transaction() as c:
+        row = c.execute("SELECT uuid FROM works WHERE id=?", (work_id,)).fetchone()
         if c.execute("DELETE FROM works WHERE id=? AND revision=?", (work_id, expected_revision)).rowcount != 1:
             raise WriteConflict("Work changed or was removed")
+    motion_files.archive_removed(lib.path, {work_id: row[0]})

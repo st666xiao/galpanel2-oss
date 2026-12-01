@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, Q
     QFileDialog, QMessageBox, QDialog, QCheckBox, QComboBox, QTableWidget, QTableWidgetItem, QTextEdit, QHeaderView)
 
 from galpanel2.core import store, repository as repo, scanning, compare, launchopts, play, batch as BT, records as R
-from galpanel2.core import storage, merge, recommend, discover_sync, sites as S, translation, engines, proposals
+from galpanel2.core import motion_files, storage, merge, recommend, discover_sync, sites as S, translation, engines, proposals
 from galpanel2.core.domain import LibraryLocked, Cancelled, WriteConflict, NeedsUpgrade, NotLaunchable, LaunchError
 from .theme import DAY, NIGHT, MEDIA, SAKURA, THEMES, stylesheet, font, set_active_theme
 from .mascot import MascotWidget
@@ -28,6 +28,9 @@ from .ipc_bridge import GuiIpcBridge
 from .proposals_dialog import ProposalsDialog
 from .home_page import HomePage
 from .launch_page import LaunchPage
+from .motion_dialog import MotionDialog
+from .motion_queue import (ALL, GENERATED, MISSING, REASONS, Item as MotionItem, MotionQueue, summary_text,
+                           worth_queueing)
 from .library import LibraryPage, Editor, load_projection
 from .pages import TitlePage, SourcePage, ScanPage, TransferPage
 from .record import RecordPage, load_record
@@ -187,6 +190,11 @@ class Window(QMainWindow):
         self.discover_runner = None
         self.discover_refresh = None
         self.batch_runner = None
+        self.motion_queue = MotionQueue(self, about_to_install=self.release_motion,
+                                        still_there=self._motion_item_there)
+        self.motion_queue.changed.connect(self._motion_changed)
+        self.motion_queue.installed.connect(self._motion_installed)
+        self.motion_queue.finished.connect(self._motion_finished)
         self.active_job = None
         self.fatal_error = None
         self.last_message = ""
@@ -785,6 +793,7 @@ class Window(QMainWindow):
         self._proposals_badge_seq += 1
         self.status.set_proposals_count(0)
         if self.lib:
+            self.motion_queue.stop()
             self.lib.close()
             self.lib = None
             self.review_page.clear_library_queue()
@@ -1166,6 +1175,7 @@ class Window(QMainWindow):
             self._proposals_badge_seq += 1
             self.status.set_proposals_count(0)
             if self.lib:
+                self.motion_queue.stop()
                 self.lib.close()
                 self.lib = None
             self.run_job("新建库", lambda cancel: self._create_library_file(path), self._opened,
@@ -1180,6 +1190,7 @@ class Window(QMainWindow):
         if not self._stop_discover():
             self.notify("后台推荐同步还在停下，请稍后再试")
             return
+        self.motion_queue.stop()
         self.discover_refresh = None
         self._close_metadata_dialogs()
         self.ipc_bridge.stop()
@@ -1211,6 +1222,8 @@ class Window(QMainWindow):
 
     def _opened(self, lib, select=None, _startup_mode=None):
         self.lib = lib
+        if not lib.readonly:
+            motion_files.clean_temps(lib.path)
         self.home_page.clear_card_caches()
         self.status.right.setText(f"库版本 {lib.schema_version} · GalPanel 2")
         prev_opened = self._record_last_opened(lib.path)
@@ -1897,6 +1910,7 @@ class Window(QMainWindow):
             return
         expected = self.library_page.details[work_id].revision
         if QMessageBox.question(self, "从书架移除", "只删除库里的记录，不删除磁盘上的文件。确定移除？") == QMessageBox.StandardButton.Yes:
+            self.release_motion(work_id)
             self.run_job("移除作品记录", lambda cancel: repo.remove_work(self.lib, work_id, expected),
                          lambda _: self.reload_library(), self._mutation_failed, cancellable=False)
 
@@ -2417,8 +2431,95 @@ class Window(QMainWindow):
 
     def open_proposals(self):
         if self.lib and not self.busy:
+            self.release_motion()  # approving a removal moves clip folders
             ProposalsDialog(self).exec()
+            self.home_page.set_active(self.screen == "home" and not self.isMinimized())
             self.refresh_proposals_badge()
+
+    # ------------------------------------------------------- motion posters
+    def release_motion(self, work_id=None):
+        """Let go of the clip files of a work (or all), so they can be moved on Windows."""
+        for page in (self.home_page.hero, self.launch_page):
+            page.release_motion_files(work_id)
+
+    def _motion_item_there(self, item) -> bool:
+        if self.lib is None:
+            return False
+        try:
+            return repo.get_work(self.lib, item.work_id).uuid == item.uuid
+        except (KeyError, ValueError):
+            return False
+
+    def confirm_replace_motion(self, count: int) -> bool:
+        answer = QMessageBox.question(
+            self, "替换动态海报",
+            f"有 {count} 部的动态海报不是本程序生成的（自己放进去的视频）。\n"
+            f"继续会用新生成的替换，旧的移到 {os.path.basename(self.lib.path)}.motion\\_replaced 里，不会删除。\n\n确定替换？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        return answer == QMessageBox.StandardButton.Yes
+
+    def queue_motion(self, work_ids, scope=MISSING) -> int:
+        if not self.lib or self.lib.readonly or self.screenshot_mode or self.closing:
+            return 0
+        items = []
+        for wid in work_ids:
+            detail = self.library_page.details.get(wid)
+            if detail is not None and worth_queueing(self.lib.path, wid, scope):
+                items.append(MotionItem(wid, detail.uuid, detail.title, detail.cover_path, scope != MISSING))
+        return self.motion_queue.add(self.lib.path, items) if items else 0
+
+    def generate_motion(self, work_id):
+        """Single work, from its detail page."""
+        if not self.lib or self.busy or self.screenshot_mode:
+            return
+        if self.lib.readonly:
+            self.notify("只读打开的库不能生成动态海报")
+            return
+        detail = self.library_page.details.get(work_id)
+        if detail is None:
+            return
+        if self.motion_queue.contains(work_id):
+            self.notify("这部已经在生成了")
+            return
+        if not detail.cover_path:
+            self.notify("这部作品没有封面。先加一张封面，再生成动态海报。")
+            return
+        kind = motion_files.clip_kind(self.lib.path, work_id)
+        scope = MISSING
+        if kind == "custom":
+            if not self.confirm_replace_motion(1):
+                return
+            scope = ALL
+        elif kind == "generated":
+            if QMessageBox.question(self, "重新生成动态海报", "这部已经有动态海报了，重新生成一次？") != QMessageBox.StandardButton.Yes:
+                return
+            scope = GENERATED
+        if self.queue_motion([work_id], scope):
+            paused = self.motion_queue.state in ("pausing", "paused")
+            self.status.idle(("已排队，队列暂停中：" if paused else "正在后台生成动态海报：") + detail.title)
+
+    def open_motion_dialog(self):
+        if not self.screenshot_mode:
+            MotionDialog(self).exec()
+
+    def _motion_changed(self):
+        q = self.motion_queue
+        self.status.set_motion_progress(q.tally.finished, q.tally.total, q.state)
+
+    def _motion_installed(self, work_id):
+        for page in (self.home_page.hero, self.launch_page):
+            page.on_motion_installed(work_id)
+
+    def _motion_finished(self, tally):
+        if self.closing:
+            return
+        text = summary_text(tally)
+        if tally.failed:
+            _, title, code = tally.failed[0]
+            text += f"（{title}：{REASONS[code]}）" if len(tally.failed) == 1 else f"（如 {title}：{REASONS[code]}）"
+        self.last_message = text
+        if not self.busy:
+            self.status.notice(text, "error" if tally.failed and not tally.done else "done")
 
     def make_settings_dialog(self):
         return SettingsDialog(self)
@@ -2538,6 +2639,7 @@ class Window(QMainWindow):
             self.cancel_job()
             event.ignore()
             return
+        self.motion_queue.stop()
         if self.frame_helper is not None:
             self.frame_helper.uninstall()
         if hasattr(self, "pager"):

@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 
-from . import binding, names, repository
+from . import binding, motion_files, names, repository
 from .domain import NotALibrary, SessionActive, TargetExists, WriteConflict, path_key, utc_now
 
 _motion_log = logging.getLogger("galpanel2.motion")
@@ -222,6 +222,7 @@ def remove_works(lib, revisions: dict[int, int], *, ignore: bool = True) -> dict
                 raise WriteConflict("Work changed or was removed")
         detail = {"works": pending, "ignored": fresh}
         _log(c, "remove", backup, detail)
+    motion_files.archive_removed(lib.path, {item["id"]: item["uuid"] for item in pending})
     return {"removed": len(pending), "ignored": fresh, "backup": backup}
 
 
@@ -277,6 +278,7 @@ def remove_missing_group(lib, directory: str) -> dict:
         if tree:
             add_ignored(lib, directory, "tree", "user")
         _log(c, "remove", backup, {"works": pending, "ignored": fresh})
+    motion_files.archive_removed(lib.path, {item["id"]: item["uuid"] for item in pending})
     return {"removed": len(pending), "still_present": still, "tree_ignored": tree, "backup": backup}
 
 
@@ -442,6 +444,7 @@ def merge_works(lib, keep_id: int, keep_revision: int, others: dict[int, int]) -
         _log(c, "merge", backup, {"keep": keep_id, "merged": merged, "dropped_links": dropped})
         revision = c.execute("SELECT revision FROM works WHERE id=?", (keep_id,)).fetchone()[0]
     _merge_motion_folder(lib.path, keep_id, list(others))
+    motion_files.archive_removed(lib.path, {item["id"]: item["uuid"] for item in merged})
     return {"keep": keep_id, "merged": [item["id"] for item in merged], "revision": revision,
             "dropped_links": dropped, "backup": backup}
 

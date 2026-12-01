@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QLayout, QVBoxLayout, QHBo
     QComboBox, QListView, QMenu, QMessageBox, QFormLayout, QTextEdit,
     QCheckBox, QFileDialog, QPlainTextEdit, QFrame, QSizePolicy, QPushButton, QAbstractButton, QStackedWidget)
 
-from galpanel2.core import archives, repository as repo, play, meta, binding, records, routes, shelf, storage, recommend, translation
+from galpanel2.core import archives, motion_files, repository as repo, play, meta, binding, records, routes, shelf, storage, recommend, translation
 from galpanel2.core.domain import WriteConflict, DuplicateName
 from .theme import asset, font
 from .mascot import MascotSprite
@@ -118,6 +118,8 @@ def load_projection(lib, cancel=None):
     links = binding.list_links(lib)
     infos = {w.id: binding.get_info(lib, w.id) for w in works}
     shelves = shelf.list_shelf(lib)
+    if not lib.readonly:
+        motion_files.restore_removed(lib.path, {d.uuid: wid for wid, d in details.items()})
     discover_snap = recommend.load_discover_snapshot(lib)
     routes_map = routes.list_routes(lib)
     copy_storage = storage.list_storage(lib)
@@ -2224,6 +2226,8 @@ class Detail(Paper):
         self.more_menu.addAction("取消隐藏" if work.hidden else "隐藏",
                                  lambda: self.owner.hide_works([work.id], not work.hidden))
         self.more_menu.addAction("检查文件", lambda: self.owner.check_files([work.id]))
+        motion_action = self.more_menu.addAction("生成动态海报…", lambda: self.owner.generate_motion(work.id))
+        motion_action.setEnabled(self.library_page.writable() and not self.owner.screenshot_mode)
         allowed = bool(self.owner.lib) and not self.owner.lib.readonly \
             and not self.owner.screenshot_mode and not self.owner.is_work_playing(work.id)
         locations = [self.library_page.copy_storage.get(cp.id) for cp in work.copies]

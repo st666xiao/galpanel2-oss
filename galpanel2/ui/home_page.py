@@ -128,6 +128,7 @@ class _CoverDecodeThread(QThread):
             img = reader.read()
             if not self._stop.is_set():
                 self.decoded.emit(work_id, path, img)
+            del reader, img  # an idle reader keeps the file open, which blocks replacing it on Windows
 
 
 class _CoverLoader(QObject):
@@ -180,6 +181,10 @@ class _CoverLoader(QObject):
         while len(self._orig_cache) > self._max_entries:
             self._orig_cache.popitem(last=False)
         self.decoded.emit(work_id, path, img)
+
+    def forget(self, path: str) -> None:
+        """Drop a cached picture whose file was replaced."""
+        self._orig_cache.pop(path, None)
 
     def shutdown(self) -> None:
         self._shutting_down = True
@@ -638,6 +643,26 @@ class HeroBanner(QWidget):
                 self._release_all_motion()
                 self.motion_state = "static"
                 self.motion_asset = None
+
+    def release_motion_files(self, work_id: int | None = None) -> None:
+        """Close the clip of one work (or any), falling back to the still cover."""
+        playing = {a.work_id for a in (self.motion_asset, self._prev_asset) if a is not None}
+        if not playing or (work_id is not None and work_id not in playing):
+            return
+        self._release_all_motion()
+        self.motion_state = "static"
+        self.motion_asset = None
+        self.update()
+
+    def on_motion_installed(self, work_id: int) -> None:
+        asset = find_motion(self.owner.lib.path, work_id) if self.owner.lib else None
+        if asset is None:
+            return
+        self._loader.forget(asset.poster)
+        for key in [k for k in self._bg_cache if str(k[0]).endswith(asset.poster)]:
+            del self._bg_cache[key]
+        if self._active and self.current_work_id == work_id and self._motion_layer is None and self._motion_enabled():
+            self.set_active(True)
 
     def on_motion_setting_changed(self) -> None:
         if not self._motion_enabled():

@@ -14,7 +14,7 @@ The interface is primarily Chinese. No games are included. Titles, studios, meta
 
 ### A visual library
 
-Browse a poster wall, open game details, and check summaries, studios, tags, file locations and play history. The default theme is Sakura (night blossom); dark media, day and night themes are also available.
+Browse a poster wall, open game details, and check summaries, studios, tags, file locations and play history. The default theme is Sakura (night blossom); dark media, day and night themes are also available. The launch screen and home page can play motion posters, which can be made locally from covers (one work or in bulk, offline).
 
 <img src="docs/screenshots/detail.png" alt="Game details" width="720">
 
@@ -80,7 +80,7 @@ The [deployment guide](docs/DEPLOY.md) covers portable upgrades, shortcuts, back
 
 The library is a `.galdb` SQLite file. A new default library goes to `D:\GalPanel2\library.galdb` when D: exists, otherwise to the settings directory. Covers live beside it in `<library>.galdb.covers/`.
 
-Close the GUI and writing tools, then back up **both the database and covers directory**. Games and saves remain in their original folders and require separate backups. Pending batch candidates may be in `<library>.m2queue.json`; preserve this too if needed. Agent writes create `<library>.agent-<UTC>.bak` backups beside the database.
+Close the GUI and writing tools, then back up **both the database and covers directory**. Games and saves remain in their original folders and require separate backups. Motion posters live in `<library>.galdb.motion/<work id>/`; back that up too if you want to keep them. Its `_removed` (removed works) and `_replaced` (replaced clips) folders only keep old files and can be deleted by hand. Pending batch candidates may be in `<library>.m2queue.json`; preserve this too if needed. Agent writes create `<library>.agent-<UTC>.bak` backups beside the database.
 
 Settings are in `%APPDATA%\GalPanel2\settings.json`; the GUI Bangumi token is in `bangumi_token.txt` in that directory. Keep credentials private. `GALPANEL2_SETTINGS_DIR` overrides the settings directory and `GALPANEL2_DEFAULT_LIBRARY` overrides the default library path.
 
@@ -134,7 +134,9 @@ Source equivalents are `python -m galpanel2.agent` and `python -m galpanel2.mcp`
 
 **What if a site returns no results or rate-limits requests?** Retry later, check connectivity and search terms, or use a site ID/link. Empty results are not proof of absence. Agent searches are anonymous and do not read the GUI's Bangumi token, so results may differ.
 
-**How do I migrate or restore?** Close writers and copy the database together with its covers. Preserve the current files before restoring a backup. Changing computers or drive letters does not rewrite game paths: add and scan the new source, then use 「整理」 → 「疑似重复」 to merge records as needed before removing obsolete records.
+**How do I make motion posters?** For one work, choose 「生成动态海报…」 in the detail page's 「更多」 menu; for many, use 「生成动态海报…」 in settings. Each is an 8-second loop made from the cover in a few seconds; works that already have one are skipped. Without an H.264 encoder the app says so; on Windows N editions the Media Feature Pack may be needed.
+
+**How do I migrate or restore?** Close writers and copy the database together with its covers (and `.galdb.motion` if present). Preserve the current files before restoring a backup. Changing computers or drive letters does not rewrite game paths: add and scan the new source, then use 「整理」 → 「疑似重复」 to merge records as needed before removing obsolete records.
 
 **What do 「已失效」 and 「未解压」 mean?** The former indicates an unavailable registered path; check the disk and location. The latter means only an archive is registered; extract it yourself and scan the folder. Demo EXEs are empty placeholders and cannot run games.
 

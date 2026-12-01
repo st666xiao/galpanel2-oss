@@ -799,6 +799,26 @@ class LaunchPage(QWidget):
             self.motion_asset = None
         super().hideEvent(event)
 
+    def release_motion_files(self, work_id: int | None = None) -> None:
+        """Close the clip of one work (or any), falling back to the still cover."""
+        playing = {a.work_id for a in (self.motion_asset, self._prev_asset) if a is not None}
+        if not playing or (work_id is not None and work_id not in playing):
+            return
+        self._release_all_motion()
+        self.motion_state = "static"
+        self.motion_asset = None
+        self.update()
+
+    def on_motion_installed(self, work_id: int) -> None:
+        asset = find_motion(self.owner.lib.path, work_id) if self.owner.lib else None
+        if asset is None:
+            return
+        self._loader.forget(asset.poster)
+        for key in [k for k in self._bg_cache if str(k[0]).endswith(asset.poster)]:
+            del self._bg_cache[key]
+        if self._motion_probed:
+            self._motion_assets[work_id] = asset
+
     def on_motion_setting_changed(self) -> None:
         if not self._motion_enabled():
             self._release_all_motion()

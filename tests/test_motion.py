@@ -470,7 +470,9 @@ def test_tidy_merge_moves_motion(tmp_path):
         assert (root / "1" / "loop.mp4").is_file()
         assert not (root / "1" / "intro.mp4").exists()
         assert not (root / "2").exists()
-        assert (root / "3").exists()
+        assert not (root / "3").exists()  # id 3 can be reused, so its clip is set aside
+        assert [p.name for p in (root / "_removed").iterdir()]
+        assert len(list((root / "_removed").glob("*/loop.mp4"))) == 1
     finally:
         lib.close()
 

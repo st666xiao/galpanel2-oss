@@ -691,12 +691,18 @@ class Status(QWidget):
         self.proposals_button.setMinimumHeight(22)
         self.proposals_button.setFixedHeight(22)
         self.proposals_button.hide()
+        self.motion_button = Button(owner, "", owner.open_motion_dialog)
+        self.motion_button.setObjectName("motionProgressButton")
+        self.motion_button.setMinimumHeight(22)
+        self.motion_button.setFixedHeight(22)
+        self.motion_button.hide()
         self.playing = QLabel()
         self.playing.hide()
         lay.addWidget(self.message)
         lay.addWidget(self.progress)
         lay.addWidget(self.cancel)
         lay.addStretch()
+        lay.addWidget(self.motion_button)
         lay.addWidget(self.proposals_button)
         lay.addWidget(self.playing)
         lay.addWidget(self.right)
@@ -733,6 +739,16 @@ class Status(QWidget):
         width = QFontMetrics(font("body", 13, True)).horizontalAdvance(text) + 22
         self.proposals_button.setFixedSize(max(86, width), 22)
         self.proposals_button.show()
+
+    def set_motion_progress(self, done: int, total: int, state: str):
+        if state == "idle":
+            self.motion_button.hide()
+            return
+        text = f"动态海报 {done}/{total}" + ("（暂停）" if state == "paused" else "")
+        self.motion_button.setText(text)
+        width = QFontMetrics(font("body", 13, True)).horizontalAdvance(text) + 22
+        self.motion_button.setFixedSize(max(86, width), 22)
+        self.motion_button.show()
 
     def refresh_avatar(self):
         avatar = QPixmap()

@@ -77,7 +77,7 @@ git pull --ff-only
 1. 标题页点「开始使用」会在默认位置创建库：存在 D 盘时为 `D:\GalPanel2\library.galdb`，否则在 `%APPDATA%\GalPanel2`（环境变量可覆盖）。已有库点「打开已有的库」。如要自己指定新库位置，进入界面后在 ⚙ 菜单选「新建库…」，建议放数据盘，例如 `D:\Library\library.galdb`。
 2. 库不要放程序目录；避免把正在使用的库放在云同步目录并在多台电脑同时打开。写锁是本机写者保护，不是跨电脑协作同步机制。
 3. 在「出所」点「添加目录」，选游戏目录，再点「扫描这个目录」。审阅候选后点「入库 N 部」。打开作品点「找资料」，检查候选版本后再绑定。
-4. **关闭 GUI 和所有写入工具后**备份 `library.galdb`、旁边的 `library.galdb.covers` 整个文件夹及自动生成的 `.bak` 文件。自动备份由升级库、整理、agent 实际写入等操作触发，并不是每次退出都会生成。需要保留批量候选时也备份 `<库>.m2queue.json`。
+4. **关闭 GUI 和所有写入工具后**备份 `library.galdb`、旁边的 `library.galdb.covers` 整个文件夹、有动态海报时的 `library.galdb.motion` 及自动生成的 `.bak` 文件。自动备份由升级库、整理、agent 实际写入等操作触发，并不是每次退出都会生成。需要保留批量候选时也备份 `<库>.m2queue.json`。
 5. 设置是 `%APPDATA%\GalPanel2\settings.json`；同目录的 `bangumi_token.txt` 含凭据，不要公开。`GALPANEL2_SETTINGS_DIR` 可覆盖设置目录，`GALPANEL2_DEFAULT_LIBRARY` 可覆盖默认库路径。游戏及存档不在库文件中，需要另外备份。
 
 ## 方式 E：给 AI 接入
